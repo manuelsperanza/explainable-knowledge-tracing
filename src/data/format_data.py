@@ -1,0 +1,124 @@
+import os
+import logging
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
+logging.getLogger('tensorflow').setLevel(logging.ERROR)
+
+from tensorflow.keras.preprocessing.sequence import pad_sequences
+import numpy as np
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.model_selection import train_test_split
+
+def format_df(df, model_type:str):
+    if model_type == "bkt":
+        return format_df_bkt(df)
+    elif model_type == "lstm":
+        return format_df_lstm(df)
+
+def format_df_bkt(df):
+    df = df.copy()
+    df['correct'] = df['correct'].astype(int)
+    df = df.sort_values(['user_id', 'topic_name', 'start_time'])
+    df['order_id'] = df.groupby(['user_id', 'topic_name']).cumcount()
+    df = df.rename(columns={
+        'topic_name': 'skill_name'
+    })
+    df_pybkt = df[['user_id', 'skill_name', 'correct', 'order_id']]
+    return df_pybkt
+
+
+def split_sequences(df, model_type: str, test_size: float = 0.2, random_state: int = 17):
+    users = df["user_id"].drop_duplicates().to_numpy()
+    train_users, test_users = train_test_split(
+        users,
+        test_size=test_size,
+        random_state=random_state,
+        shuffle=True,
+    )
+
+    train_df = df[df["user_id"].isin(train_users)].reset_index(drop=True)
+    test_df = df[df["user_id"].isin(test_users)].reset_index(drop=True)
+    return train_df, test_df
+
+def format_df_lstm(df):
+    df = df.copy()
+    df['correct'] = df['correct'].astype(int)
+
+    df['difficulty'] = df['difficulty'].fillna(df['difficulty'].median())
+    df['response_time'] = df['response_time'].fillna(df['response_time'].median())
+    df['topic_id'] = df['topic_id'].fillna(df['topic_id'].median()).astype(int)
+
+    # Encode document_id as integer
+    from sklearn.preprocessing import LabelEncoder
+    le_doc = LabelEncoder()
+    df['document_id_enc'] = le_doc.fit_transform(df['document_id']) + 1  # +1 to avoid 0 for padding
+
+    df = df.sort_values(['user_id', 'topic_name', 'start_time'])
+    df = df.rename(columns={'topic_name': 'skill_name'})
+
+    scaler = MinMaxScaler()
+    df['response_time_norm'] = scaler.fit_transform(df[['response_time']])
+    df['difficulty_norm'] = scaler.fit_transform(df[['difficulty']])
+
+    return df[['user_id', 'skill_name', 'correct', 'document_id_enc', 'topic_id', 'difficulty_norm', 'response_time_norm']]
+
+def build_sequences(df, min_len=2):
+    sequences = []
+    grouped = df.groupby(['user_id', 'skill_name'])
+
+    # Normalize user_id to [0, 1] range
+    user_id_min = df['user_id'].min()
+    user_id_max = df['user_id'].max()
+
+    for (user_id, _), g in grouped:
+        correct_seq = g['correct'].tolist()
+        document_seq = g['document_id_enc'].tolist()
+        topic_seq = g['topic_id'].tolist()
+        difficulty_seq = g['difficulty_norm'].tolist()
+        response_time_seq = g['response_time_norm'].tolist()
+        user_id_norm = (user_id - user_id_min) / (user_id_max - user_id_min)
+
+        if len(correct_seq) < min_len:
+            continue
+
+        # Input: indices 0..T-2, Target: indices 1..T-1 (predict next step at each timestep)
+        x = list(zip(correct_seq[:-1], document_seq[:-1], topic_seq[:-1], difficulty_seq[:-1],
+                     response_time_seq[:-1], [user_id_norm] * (len(correct_seq) - 1)))
+        y = correct_seq[1:]  # Predict indices 1..T-1
+        sequences.append((x, y))
+
+    return sequences
+
+
+def tf_data(sequences, max_len=100):
+    xs = [x for x, _ in sequences]
+    ys = [y for _, y in sequences]
+
+    if len(xs) == 0:
+        return {}, np.array([])
+
+    if max_len is None:
+        max_len = max(len(x) for x in xs)
+
+    mask_value = -1.0
+    correct_padded = pad_sequences([[c for c, _, _, _, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+    document_padded = pad_sequences([[d for _, d, _, _, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='int32')
+    topic_padded = pad_sequences([[t for _, _, t, _, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='int32')
+    difficulty_padded = pad_sequences([[d for _, _, _, d, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+    response_time_padded = pad_sequences([[r for _, _, _, _, r, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+    user_id_padded = pad_sequences([[u for _, _, _, _, _, u in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+
+    # Pad targets (per-timestep predictions)
+    ys_padded = pad_sequences(ys, maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+    ys_padded = np.expand_dims(ys_padded, -1)  # (B, T) -> (B, T, 1)
+
+    xs_dict = {
+        'correct': correct_padded,
+        'document_id': document_padded,
+        'topic_id': topic_padded,
+        'difficulty': difficulty_padded,
+        'response_time': response_time_padded,
+        'user_id': user_id_padded,
+    }
+
+    return xs_dict, ys_padded
