@@ -221,3 +221,7 @@ class LSTM_Model():
         self.print_params()
         self.train(df)
         return self.evaluate()
+    
+
+    def get_train_data(self):
+        return self.X_train, self.y_train
