@@ -4,7 +4,8 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
 logging.getLogger('tensorflow').setLevel(logging.ERROR)
 
-from tensorflow.keras.preprocessing.sequence import pad_sequences
+# NOTE: tensorflow is imported lazily inside tf_data() to avoid grabbing
+# all GPU memory at module load time, which would conflict with PyTorch.
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import MinMaxScaler
@@ -94,6 +95,7 @@ def build_sequences(df, min_len=2):
 
 
 def tf_data(sequences, max_len=100):
+    from tensorflow.keras.preprocessing.sequence import pad_sequences  # lazy import
     xs = [x for x, _ in sequences]
     ys = [y for _, y in sequences]
 
