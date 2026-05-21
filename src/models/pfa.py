@@ -1,24 +1,10 @@
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import roc_auc_score
-
-try:
-    import polars as pl
-except ImportError:  # pragma: no cover
-    pl = None
-
-try:
-    import rpy2.robjects as ro
-    from rpy2.robjects import pandas2ri
-except ImportError:  # pragma: no cover
-    ro = None
-    pandas2ri = None
-
-try:
-    from pymer4.models import glmer
-except Exception:  # pragma: no cover
-    glmer = None
 
 
 class PFA:
@@ -40,6 +26,7 @@ class PFA:
             "before_correct_num",
             "before_wrong_num",
         ]
+        self._skill_encoder = None
 
     def preprocess_data(self, data):
         data = data.copy()
@@ -72,27 +59,46 @@ class PFA:
         split_idx = int(len(df) * (1 - self.test_size))
         return df.iloc[:split_idx].copy(), df.iloc[split_idx:].copy()
 
-    def fit(self, train_df):
-        formula = (
-            "correct ~ (1|user_id) + (1|skill_name) + "
-            "(0 + before_correct_num|skill_name) + (0 + before_wrong_num|skill_name)"
+    def _build_features(self, df, fit=False):
+        """Build sparse feature matrix: skill intercepts + per-skill γ*correct + ρ*wrong."""
+        if fit:
+            self._skill_encoder = LabelEncoder()
+            skill_ids = self._skill_encoder.fit_transform(df["skill_name"])
+        else:
+            known = set(self._skill_encoder.classes_)
+            skill_ids = np.array([
+                self._skill_encoder.transform([s])[0] if s in known else 0
+                for s in df["skill_name"]
+            ])
+
+        n = len(df)
+        n_skills = len(self._skill_encoder.classes_)
+        rows = np.arange(n)
+
+        skill_intercept = sp.csr_matrix(
+            (np.ones(n), (rows, skill_ids)), shape=(n, n_skills)
         )
-        data = self._to_pymer_data(train_df)
-        self.model = glmer(formula, data=data, family="binomial")
-        self.model.fit()
+        skill_correct = sp.csr_matrix(
+            (df["before_correct_num"].values.astype(float), (rows, skill_ids)),
+            shape=(n, n_skills)
+        )
+        skill_wrong = sp.csr_matrix(
+            (df["before_wrong_num"].values.astype(float), (rows, skill_ids)),
+            shape=(n, n_skills)
+        )
+
+        return sp.hstack([skill_intercept, skill_correct, skill_wrong], format="csr")
+
+    def fit(self, train_df):
+        X = self._build_features(train_df, fit=True)
+        y = train_df["correct"].values
+        self.model = LogisticRegression(max_iter=1000, C=1.0, solver="lbfgs")
+        self.model.fit(X, y)
         return self
 
     def predict(self, df):
-        data = self._to_pymer_data(df)
-        return self.model.predict(data=data, allow_new_levels=True)
-
-    def _to_pymer_data(self, df):
-        if pl is not None:
-            return pl.DataFrame(df)
-        if ro is not None and pandas2ri is not None:
-            with ro.conversion.localconverter(ro.default_converter + pandas2ri.converter):
-                return ro.conversion.py2rpy(df)
-        return df
+        X = self._build_features(df, fit=False)
+        return self.model.predict_proba(X)[:, 1]
 
     def print_params(self):
         output = "\n" + "="*60 + "\n"

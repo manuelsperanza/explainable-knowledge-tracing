@@ -18,6 +18,7 @@ dependencies = [
     "shap",
     "matplotlib",
     "ipykernel",
+    "torch"
 ]
 
 [tool.hatch.build.targets.wheel]

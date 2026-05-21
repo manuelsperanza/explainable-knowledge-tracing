@@ -4,8 +4,10 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
 logging.getLogger('tensorflow').setLevel(logging.ERROR)
 
-from tensorflow.keras.preprocessing.sequence import pad_sequences
+# NOTE: tensorflow is imported lazily inside tf_data() to avoid grabbing
+# all GPU memory at module load time, which would conflict with PyTorch.
 import numpy as np
+import pandas as pd
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.model_selection import train_test_split
 
@@ -14,6 +16,8 @@ def format_df(df, model_type:str):
         return format_df_bkt(df)
     elif model_type == "lstm":
         return format_df_lstm(df)
+    elif model_type == "dkvmn":
+        return format_df_dkvmn(df)
 
 def format_df_bkt(df):
     df = df.copy()
@@ -91,6 +95,7 @@ def build_sequences(df, min_len=2):
 
 
 def tf_data(sequences, max_len=100):
+    from tensorflow.keras.preprocessing.sequence import pad_sequences  # lazy import
     xs = [x for x, _ in sequences]
     ys = [y for _, y in sequences]
 
@@ -122,3 +127,94 @@ def tf_data(sequences, max_len=100):
     }
 
     return xs_dict, ys_padded
+
+
+def format_df_dkvmn(df, n_diff_bins=5):
+    """
+    Reproduit la logique de conversion_v2.py en mémoire.
+
+    Retourne un dict avec :
+        - q_arr    : np.ndarray (N, max_seq_len) int64  — indices document, 0=pad
+        - qa_arr   : np.ndarray (N, max_seq_len) int64  — indices qa,       0=pad
+        - t_arr    : np.ndarray (N, max_seq_len) int64  — indices topic,    0=pad
+        - d_arr    : np.ndarray (N, max_seq_len) int64  — difficulty bucket, 0=pad
+        - meta : dict avec n_question, n_topic, n_difficulty, mappings
+    """
+    import math
+
+    df = df.copy()
+    df['binary_correct'] = (df['correct'] == 1).astype(int)
+    df = df.sort_values(['user_id', 'start_time'])
+
+    all_questions = sorted(df['document_id'].dropna().unique())
+    question_to_idx = {q: i + 1 for i, q in enumerate(all_questions)}
+    n_questions = len(question_to_idx)
+
+    df['topic_key'] = df['topic_id'].fillna(-1).astype(int).astype(str)
+    all_topics = sorted(df['topic_key'].unique())
+    topic_to_idx = {t: i + 1 for i, t in enumerate(all_topics)}
+    n_topics = len(topic_to_idx)
+
+    df['diff_bucket'] = 0
+    valid_diff = df['difficulty'].notna()
+    if valid_diff.sum() > 0:
+        df.loc[valid_diff, 'diff_bucket'] = pd.qcut(
+            df.loc[valid_diff, 'difficulty'],
+            q=n_diff_bins,
+            labels=False,
+            duplicates='drop'
+        ).astype(int) + 1   # 1-indexed
+    n_difficulties = int(df['diff_bucket'].max())
+
+    q_seqs, qa_seqs, t_seqs, d_seqs = [], [], [], []
+
+    for user_id, group in df.groupby('user_id'):
+        qs  = [question_to_idx[q] for q in group['document_id']]
+        ans = group['binary_correct'].tolist()
+        ts  = [topic_to_idx[t] for t in group['topic_key']]
+        ds  = group['diff_bucket'].tolist()
+
+        # Découper en chunks de max_seq_len si nécessaire
+        # (identique au comportement de load_data_v2.py)
+        seqlen = 200
+        n_split = math.ceil(len(qs) / seqlen)
+        for k in range(n_split):
+            start = k * seqlen
+            end   = min((k + 1) * seqlen, len(qs))
+            q_seqs.append(qs[start:end])
+            qa_seqs.append([q + a * n_questions
+                            for q, a in zip(qs[start:end], ans[start:end])])
+            t_seqs.append(ts[start:end])
+            d_seqs.append(ds[start:end])
+
+    # ── Padding (0) → arrays numpy ────────────────────────────────────────
+    N      = len(q_seqs)
+    max_len = seqlen
+
+    q_arr  = np.zeros((N, max_len), dtype=np.int64)
+    qa_arr = np.zeros((N, max_len), dtype=np.int64)
+    t_arr  = np.zeros((N, max_len), dtype=np.int64)
+    d_arr  = np.zeros((N, max_len), dtype=np.int64)
+
+    for j in range(N):
+        L = len(q_seqs[j])
+        q_arr[j,  :L] = q_seqs[j]
+        qa_arr[j, :L] = qa_seqs[j]
+        t_arr[j,  :L] = t_seqs[j]
+        d_arr[j,  :L] = d_seqs[j]
+
+    meta = {
+        'n_question':    n_questions,
+        'n_topic':       n_topics,
+        'n_difficulty':  n_difficulties,
+        'question_to_idx': question_to_idx,
+        'topic_to_idx':    topic_to_idx,
+    }
+
+    return {
+        'q_arr':  q_arr,
+        'qa_arr': qa_arr,
+        't_arr':  t_arr,
+        'd_arr':  d_arr,
+        'meta':   meta,
+    }
