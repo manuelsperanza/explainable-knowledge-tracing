@@ -1,6 +1,4 @@
 import pandas as pd
-import torch
-from torch.nn.utils.rnn import pad_sequence
 
 DATA_PATH = "kt_preprocessed.csv"
 
