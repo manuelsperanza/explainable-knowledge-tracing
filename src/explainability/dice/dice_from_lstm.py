@@ -1,7 +1,7 @@
 import pandas as pd
 from IPython.display import display
 
-from src.explainability.dice.dice import DiCE
+from src.explainability.dice.core import DiCE
 from src.models.lstm import LSTM_Model
 
 import numpy as np
@@ -77,7 +77,7 @@ class LSTMWrapper(tf.keras.Model):
         return tf.squeeze(preds[:, -1, :], axis=-1)
 
 
-class DiCeFromLstm(DiCE):
+class DiCEFromLstm(DiCE):
     def __init__(self, model : LSTM_Model):
         df, feature_names = get_dice_data_from_lstm(model)
         self.sequence_len = model.sequence_len

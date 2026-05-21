@@ -27,7 +27,7 @@ class DKVMN_Model:
                  max_iter=100,
                  batch_size=32,
                  seed=1024,
-                 gpu=-1):
+                 gpu=1):
 
         self.params = {
             'n_question':      n_question,

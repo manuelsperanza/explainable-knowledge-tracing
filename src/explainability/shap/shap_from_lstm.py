@@ -13,26 +13,11 @@ _INPUT_KEYS = ['correct', 'doc_emb', 'topic_emb', 'difficulty', 'response_time',
 
 
 class SHAPFromLstm(SHAP):
-    """
-    SHAP (GradientExplainer) wrapper for LSTM_Model.
-
-    GradientExplainer requires every model input to be float32 so that
-    tf.GradientTape can watch them. The LSTM has two int32 embedding inputs
-    (document_id, topic_id) whose gradient path goes through a non-
-    differentiable tf.cast, which @tf.function materialises as a 0-d scalar
-    instead of a proper zero array, crashing np.concatenate inside SHAP.
-
-    Solution: pre-compute the embedding look-ups in numpy and build a
-    "post-embedding" Keras model whose six inputs are all float32.  The
-    trained LSTM / Dense layer weights are reused (Keras layer sharing).
-    """
-
     def __init__(self, model: LSTM_Model, quick: bool = False):
         self.X_train, self.y_train = model.get_train_data()
         seq_len    = model.sequence_len
         self._quick = quick
 
-        # ── Extract embedding tables ──────────────────────────────────────
         emb_layers = [
             l for l in model.model.layers
             if isinstance(l, tf.keras.layers.Embedding)
@@ -46,7 +31,6 @@ class SHAPFromLstm(SHAP):
         self._emb_dim = emb_dim
         self._seq_len = seq_len
 
-        # ── Locate reusable stateful layers ──────────────────────────────
         lstm_layers = [
             l for l in model.model.layers
             if isinstance(l, tf.keras.layers.LSTM)
@@ -57,8 +41,6 @@ class SHAPFromLstm(SHAP):
         ]
         dropout_rate = model.params['dropout_dense']
 
-        # ── Build post-embedding SHAP model ──────────────────────────────
-        # All inputs are float32 — no cast, no None gradients.
         correct_in   = Input(shape=(seq_len,),         dtype='float32', name='shap_correct')
         doc_emb_in   = Input(shape=(seq_len, emb_dim), dtype='float32', name='shap_doc_emb')
         topic_emb_in = Input(shape=(seq_len, emb_dim), dtype='float32', name='shap_topic_emb')
@@ -66,7 +48,6 @@ class SHAPFromLstm(SHAP):
         rt_in        = Input(shape=(seq_len,),         dtype='float32', name='shap_rt')
         uid_in       = Input(shape=(seq_len,),         dtype='float32', name='shap_uid')
 
-        # Mirror original model's concatenation order
         x = Concatenate()([
             doc_emb_in,
             topic_emb_in,
@@ -97,20 +78,15 @@ class SHAPFromLstm(SHAP):
             outputs=out
         )
 
-        # ── Background ───────────────────────────────────────────────────
         n_bg = 10 if quick else 50
         background = self._make_inputs(slice(None, n_bg))
         super().__init__(shap_model, background)
 
-    # ── helpers ──────────────────────────────────────────────────────────
-
     def _embed(self, ids, table):
-        """Numpy embedding lookup; clips padding indices (-1) to 0."""
         safe = np.clip(ids.astype(np.int64), 0, table.shape[0] - 1)
         return table[safe].astype(np.float32)
 
     def _make_inputs(self, sl):
-        """Return the 6 float32 arrays that the SHAP model expects."""
         X = self.X_train
         return [
             X['correct'][sl].astype(np.float32),
@@ -120,8 +96,6 @@ class SHAPFromLstm(SHAP):
             X['response_time'][sl].astype(np.float32),
             X['user_id'][sl].astype(np.float32),
         ]
-
-    # ── public API ───────────────────────────────────────────────────────
 
     def explain(self):
         n_explain = 3   if self._quick else 10
@@ -141,12 +115,10 @@ class SHAPFromLstm(SHAP):
         shap_values[0] *= mask               # zero padded timesteps on 'correct'
         return shap_values
 
-    # ── continuous feature indices (skip embeddings at 1 and 2) ─────────
     _CONT = {0: 'correct', 3: 'difficulty', 4: 'response_time', 5: 'user_id'}
 
     @staticmethod
     def _valid_range(sv_correct):
-        """Return (first, last+1) of the non-padded timestep window."""
         col_used = (sv_correct != 0).any(axis=0)
         idx = np.where(col_used)[0]
         if len(idx) == 0:
@@ -154,7 +126,6 @@ class SHAPFromLstm(SHAP):
         return int(idx[0]), int(idx[-1]) + 1
 
     def summarize(self, shap_values):
-        """Print a human-readable interpretation of SHAP values."""
         sv_correct = shap_values[0]          # (n_students, seq_len)
         n_students = sv_correct.shape[0]
         first_t, last_t = self._valid_range(sv_correct)
@@ -170,7 +141,6 @@ class SHAPFromLstm(SHAP):
         print("  SHAP < 0 → feature at that step DECREASED P(next correct)")
         print("  SHAP = 0 → no influence (or padded / masked timestep)\n")
 
-        # ── 1. Feature importance (mean |SHAP| over students × timesteps) ──
         print("─" * 65)
         print("FEATURE IMPORTANCE  (mean |SHAP| across students & timesteps)")
         print("─" * 65)
@@ -183,7 +153,6 @@ class SHAPFromLstm(SHAP):
             bar = "█" * max(1, round(imp / max_imp * 30))
             print(f"  {name:<20} {imp:.5f}  {bar}")
 
-        # ── 2. Temporal recency (early / middle / recent thirds) ──────────
         print("\n" + "─" * 65)
         print("TEMPORAL IMPORTANCE  ('correct' feature, split into thirds)")
         print("─" * 65)
@@ -205,7 +174,6 @@ class SHAPFromLstm(SHAP):
             bar = "█" * max(1, round(val / max_b * 30))
             print(f"  {label}  {val:.5f}  {bar}")
 
-        # ── 3. Per-student top-influence timestep ─────────────────────────
         print("\n" + "─" * 65)
         print("TOP INFLUENCE PER STUDENT  (feature: 'correct')")
         print("─" * 65)
@@ -223,16 +191,6 @@ class SHAPFromLstm(SHAP):
         print("=" * 65 + "\n")
 
     def visualize(self, shap_values, input_idx: int = 0, zoom: bool = True):
-        """
-        Heatmap of SHAP values for one input feature.
-
-        Parameters
-        ----------
-        input_idx : 0=correct  3=difficulty  4=response_time  5=user_id
-                    1=doc_emb  2=topic_emb  (aggregated over emb_dim)
-        zoom      : if True (default) trims the padded leading zeros so the
-                    colour scale is not washed out by empty columns.
-        """
         key = _INPUT_KEYS[input_idx] if input_idx < len(_INPUT_KEYS) else str(input_idx)
         sv  = shap_values[input_idx].copy()
 
