@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "m7-knowledge-tracing"
+version = "0.1.0"
+description = "Knowledge Tracing with BKT, LSTM, and PFA — with DiCE and SHAP explainability"
+requires-python = ">=3.12"
+
+dependencies = [
+    "numpy",
+    "pandas",
+    "tensorflow[and-cuda]",
+    "scikit-learn",
+    "pyBKT",
+    "dice-ml",
+    "shap",
+    "matplotlib",
+    "ipykernel",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
