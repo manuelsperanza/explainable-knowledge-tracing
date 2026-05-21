@@ -4,6 +4,7 @@ import torch
 import dice_ml
 from IPython.display import display
 
+from src.explainability.dice.core import DiCE
 from src.models.dkvmn import DKVMN_Model
 
 
@@ -141,20 +142,48 @@ class DiCEFromDkvmn(DiCE):
         _, feat_idx, t = col.split('_')
         return f"{self._FEATURE_LABELS.get(int(feat_idx), col)}_t{t}"
 
+    def get_uncertain_query(self, n_candidates: int = 500):
+        """
+        Return the row whose predicted probability is closest to 0.5
+        (i.e. the model is most uncertain about it) — easiest for DiCE to flip.
+        Searches among the first `n_candidates` rows of the dataset.
+        """
+        df_sample = self.exp.data_interface.data_df.head(n_candidates)
+        X = df_sample.drop(columns=["target"]).values
+        proba = self.exp.model.model.predict_proba(X)[:, 1]
+        best_idx = int(np.argmin(np.abs(proba - 0.5)))
+        print(f"  Selected row {best_idx} — predicted prob = {proba[best_idx]:.3f}")
+        return df_sample.iloc[best_idx : best_idx + 1].drop(columns=["target"])
+
     def explain(
         self,
         query_df,
         last_n_steps: int = 10,
-        sample_size: int = 200,
-        limit_steps: int = 5,
+        sample_size: int = 2000,
+        limit_steps: int = 50,
     ):
-        min_t = self.sequence_len - last_n_steps
+        # Detect the actual last non-padded timestep from the question column.
+        # DiCE must vary features inside the real sequence, not in the zero-padding
+        # at the end — changing padding has zero effect on the prediction.
+        q_cols = sorted(
+            [c for c in query_df.columns if c.startswith("feature_1_")],
+            key=lambda c: int(c.split("_")[-1]),
+        )
+        q_vals = query_df[q_cols].values[0]          # (seqlen,)
+        nonzero_t = np.where(q_vals != 0)[0]
+        if len(nonzero_t) == 0:
+            raise ValueError("Query sequence has no real interactions (all padding).")
+
+        last_valid_t = int(nonzero_t[-1])
+        min_t        = max(0, last_valid_t - last_n_steps + 1)
+        print(f"  Sequence length: {len(nonzero_t)} steps | "
+              f"varying timesteps {min_t}–{last_valid_t}")
 
         features_to_vary = [
             c for c in query_df.columns
             if "feature_1_" not in c   # question_id — fixed
             and "feature_2_" not in c  # topic_id    — fixed
-            and int(c.split("_")[-1]) >= min_t
+            and min_t <= int(c.split("_")[-1]) <= last_valid_t
         ]
 
         # Keep correct_* strictly binary (DiCE samples continuous values)
