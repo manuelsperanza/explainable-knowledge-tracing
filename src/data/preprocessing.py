@@ -1,29 +1,15 @@
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-_lernnavi_candidates = [
-    PROJECT_ROOT / 'Lernnavi',
-    PROJECT_ROOT.parent / 'Lernnavi',
-    *(PROJECT_ROOT.parent.glob('Lernnavi*') if PROJECT_ROOT.parent.exists() else []),
-]
-DATA_PATH = next(
-    (p / 'Lernnavi' if (p / 'Lernnavi').exists() else p
-     for p in _lernnavi_candidates if p.exists()),
-    PROJECT_ROOT / 'Lernnavi'
-)
-MODULE_DIR = Path(__file__).resolve().parent.parent.parent  # mlbd project root
+DATA_PATH = PROJECT_ROOT / 'Lernnavi'
+MODULE_DIR = PROJECT_ROOT / 'M4'
 
 assert DATA_PATH.exists(), f"Data directory not found: {DATA_PATH}"
+assert MODULE_DIR.exists(), f"Module directory not found: {MODULE_DIR}"
 
-for filename in ['documents.csv', 'topics_translated.csv', 'topic_trees.csv']:
+for filename in ['transactions.csv', 'documents.csv', 'topics_translated.csv', 'topic_trees.csv']:
     filepath = DATA_PATH / filename
     assert filepath.exists(), f"{filename} not found in {DATA_PATH}"
-
-# transactions.csv may only exist as .gz
-_transactions_path = DATA_PATH / 'transactions.csv'
-_transactions_gz_path = DATA_PATH / 'transactions.csv.gz'
-assert _transactions_path.exists() or _transactions_gz_path.exists(), \
-    f"transactions.csv(.gz) not found in {DATA_PATH}"
 
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -69,10 +55,7 @@ def preprocess_data():
     data_path = DATA_PATH
 
     # ── Load data ──────────────────────────────────────────────────────────
-    _tx_path = os.path.join(data_path, 'transactions.csv')
-    if not os.path.exists(_tx_path):
-        _tx_path = os.path.join(data_path, 'transactions.csv.gz')
-    transactions = pd.read_csv(_tx_path)
+    transactions = pd.read_csv(os.path.join(data_path, 'transactions.csv'))
     documents    = pd.read_csv(os.path.join(data_path, 'documents.csv'))
 
     print("Transactions:", transactions.shape)

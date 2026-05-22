@@ -27,6 +27,7 @@ class PFA:
             "before_wrong_num",
         ]
         self._skill_encoder = None
+        self._user_encoder = None
 
     def preprocess_data(self, data):
         data = data.copy()
@@ -59,40 +60,55 @@ class PFA:
         split_idx = int(len(df) * (1 - self.test_size))
         return df.iloc[:split_idx].copy(), df.iloc[split_idx:].copy()
 
+    def _encode(self, encoder, values, fit=False):
+        if fit:
+            encoder.fit(values)
+        known = set(encoder.classes_)
+        return np.array([
+            encoder.transform([v])[0] if v in known else 0
+            for v in values
+        ])
+
     def _build_features(self, df, fit=False):
-        """Build sparse feature matrix: skill intercepts + per-skill γ*correct + ρ*wrong."""
+        """Sparse features: skill intercepts + user intercepts +
+        per-skill log(1+correct) + per-skill log(1+wrong)."""
         if fit:
             self._skill_encoder = LabelEncoder()
-            skill_ids = self._skill_encoder.fit_transform(df["skill_name"])
-        else:
-            known = set(self._skill_encoder.classes_)
-            skill_ids = np.array([
-                self._skill_encoder.transform([s])[0] if s in known else 0
-                for s in df["skill_name"]
-            ])
+            self._user_encoder = LabelEncoder()
 
-        n = len(df)
+        skill_ids = self._encode(self._skill_encoder, df["skill_name"], fit=fit)
+        user_ids  = self._encode(self._user_encoder,  df["user_id"],    fit=fit)
+
+        n        = len(df)
         n_skills = len(self._skill_encoder.classes_)
-        rows = np.arange(n)
+        n_users  = len(self._user_encoder.classes_)
+        rows     = np.arange(n)
+
+        log_correct = np.log1p(df["before_correct_num"].values.astype(float))
+        log_wrong   = np.log1p(df["before_wrong_num"].values.astype(float))
 
         skill_intercept = sp.csr_matrix(
             (np.ones(n), (rows, skill_ids)), shape=(n, n_skills)
         )
         skill_correct = sp.csr_matrix(
-            (df["before_correct_num"].values.astype(float), (rows, skill_ids)),
-            shape=(n, n_skills)
+            (log_correct, (rows, skill_ids)), shape=(n, n_skills)
         )
         skill_wrong = sp.csr_matrix(
-            (df["before_wrong_num"].values.astype(float), (rows, skill_ids)),
-            shape=(n, n_skills)
+            (log_wrong, (rows, skill_ids)), shape=(n, n_skills)
+        )
+        user_intercept = sp.csr_matrix(
+            (np.ones(n), (rows, user_ids)), shape=(n, n_users)
         )
 
-        return sp.hstack([skill_intercept, skill_correct, skill_wrong], format="csr")
+        return sp.hstack(
+            [skill_intercept, skill_correct, skill_wrong, user_intercept],
+            format="csr"
+        )
 
     def fit(self, train_df):
         X = self._build_features(train_df, fit=True)
         y = train_df["correct"].values
-        self.model = LogisticRegression(max_iter=1000, C=1.0, solver="lbfgs")
+        self.model = LogisticRegression(max_iter=1000, C=1.0, solver="saga", n_jobs=-1)
         self.model.fit(X, y)
         return self
 
