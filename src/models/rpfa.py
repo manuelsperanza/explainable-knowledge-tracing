@@ -12,7 +12,6 @@ class RPFA:
         self.test_size = test_size
         self.random_state = random_state
         self.max_rows = max_rows
-
         self.params = {
             "beta": beta,
             "test_size": test_size,
@@ -69,7 +68,7 @@ class RPFA:
         train = self.add_ghost_rows(self.train_df)
         train = self.compute_T(train)
         train = self.compute_R(train)
-        train = train[train["order"] > 0].reset_index(drop=True)
+        #train = train[train["order"] > 0].reset_index(drop=True)
 
         X_train = train[["user_id", "skill_id", "T", "R"]]
         y_train = train["answer"]
@@ -140,7 +139,7 @@ class RPFA:
         eval_df = self.add_ghost_rows(self.test_df)
         eval_df = self.compute_T(eval_df)
         eval_df = self.compute_R(eval_df)
-        eval_df = eval_df[eval_df["order"] > 0].reset_index(drop=True)
+        #eval_df = eval_df[eval_df["order"] > 0]
 
         X = eval_df[["user_id", "skill_id", "T", "R"]]
         y = eval_df["answer"]
@@ -153,8 +152,24 @@ class RPFA:
         self.metrics["auc"]      = roc_auc_score(y, y_pred_proba)
         self.metrics["accuracy"] = accuracy_score(y, y_pred)
 
+        self._print_metrics()
+
         return {
             "model_name": "RPFA",
             "params":     self.params,
             "metrics":    self.metrics,
         }
+    
+    def _print_metrics(self):
+        output = "\n" + "="*60 + "\n"
+        output += "RPFA Model - Results\n"
+        output += "="*60 + "\n"
+        output += "\nMetrics:\n"
+        output += "-" * 60 + "\n"
+        for key, val in self.metrics.items():
+            if isinstance(val, float):
+                output += f"  {key.upper():.<40} {val:.4f}\n"
+            else:
+                output += f"  {key.upper():.<40} {val}\n"
+        output += "="*60 + "\n"
+        print(output)
