@@ -34,23 +34,6 @@ def _save_plot(filename):
 
 
 def preprocess_data():
-    """
-    Run the full KT preprocessing pipeline and return the final dataset.
-
-    Parameters
-    ----------
-    data_path : str
-        Path to the directory containing: transactions.csv, documents.csv,
-        topic_trees.csv (stored as a folder), and topics_translated.csv.
-
-    Returns
-    -------
-    kt_data : pd.DataFrame
-        Preprocessed dataset ready for Knowledge Tracing models with columns:
-        user_id, document_id, topic_id, topic_name, is_math, correct,
-        start_time, response_time, session_id, session_type, difficulty,
-        question_type, evaluation.
-    """
     _setup_plot_dir()
     data_path = DATA_PATH
 
