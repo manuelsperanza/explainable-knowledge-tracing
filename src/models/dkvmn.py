@@ -64,20 +64,13 @@ class DKVMN_Model:
         out += "=" * 60 + "\n"
         print(out)
 
-    def train(self, df, save_dir: str = None):
-        """
-        df        : raw DataFrame (kt_preprocessed.csv format)
-        save_dir  : where to save best_model.pt (optional)
-        """
+    def train(self, df, save_dir: str = None, patience: int = 5):
         p = self.params
         np.random.seed(p['seed'])
         torch.manual_seed(p['seed'])
 
-        # ── Format data ───────────────────────────────────────────────────
         dkvmn_data = format_df(df, model_type="dkvmn")
         meta = dkvmn_data['meta']
-
-        # Re-init model with actual vocab sizes from the data
         self.params['n_question']   = meta['n_question']
         self.params['n_topic']      = meta['n_topic']
         self.params['n_difficulty'] = meta['n_difficulty']
@@ -96,7 +89,6 @@ class DKVMN_Model:
             final_fc_dim=p['final_fc_dim'],
         ).to(self.device)
 
-        # ── Train / valid split (by sequence index, 80/20) ────────────────
         N = len(dkvmn_data['q_arr'])
         train_idx, valid_idx = train_test_split(
             range(N), test_size=0.2, random_state=p['seed'], shuffle=True
@@ -119,6 +111,7 @@ class DKVMN_Model:
 
         best_auc, best_epoch = 0.0, 0
         best_state = None
+        epochs_no_improve = 0          # ← compteur early stopping
 
         for epoch in range(1, p['max_iter'] + 1):
             tr_loss, tr_acc, tr_auc = run_epoch(
@@ -140,12 +133,17 @@ class DKVMN_Model:
             )
 
             if va_auc > best_auc:
-                best_auc   = va_auc
-                best_epoch = epoch
-                best_state = {k: v.cpu().clone() for k, v in self.model.state_dict().items()}
+                best_auc        = va_auc
+                best_epoch      = epoch
+                best_state      = {k: v.cpu().clone() for k, v in self.model.state_dict().items()}
+                epochs_no_improve = 0   # ← reset
                 print(f"  → New best model (epoch {epoch}, valid AUC {best_auc:.4f})")
+            else:
+                epochs_no_improve += 1
+                if epochs_no_improve >= patience:
+                    print(f"  Early stopping at epoch {epoch} (no improvement for {patience} epochs)")
+                    break
 
-        # Restore best weights
         self.model.load_state_dict(best_state)
         self.model.to(self.device)
 
