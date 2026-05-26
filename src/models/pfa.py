@@ -8,16 +8,20 @@ from sklearn.metrics import roc_auc_score
 
 
 class PFA:
-    def __init__(self, test_size=0.2, random_state=17, max_rows=None):
+    def __init__(self, test_size=0.2, random_state=17, max_rows=None, C=1.0, solver="saga"):
         self.test_size = test_size
         self.random_state = random_state
         self.max_rows = max_rows
+        self.C = C
+        self.solver = solver
         self.model = None
         self.metrics = {}
         self.params = {
             'test_size': test_size,
             'random_state': random_state,
-            'max_rows': max_rows
+            'max_rows': max_rows,
+            'C': C,
+            'solver': solver
         }
         self.feature_columns = [
             "user_id",
@@ -108,7 +112,7 @@ class PFA:
     def fit(self, train_df):
         X = self._build_features(train_df, fit=True)
         y = train_df["correct"].values
-        self.model = LogisticRegression(max_iter=1000, C=1.0, solver="saga", n_jobs=-1)
+        self.model = LogisticRegression(max_iter=1000, C=self.C, solver=self.solver, n_jobs=-1)
         self.model.fit(X, y)
         return self
 

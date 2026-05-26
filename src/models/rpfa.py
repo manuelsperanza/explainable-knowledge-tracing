@@ -7,16 +7,22 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
 class RPFA:
-    def __init__(self, df, beta=0.7, test_size=0.2, random_state=17, max_rows=None):
+    def __init__(self, df, beta=0.7, test_size=0.2, random_state=17, max_rows=None, ghost_rows_count=3, C=1.0, solver="lbfgs"):
         self.beta = beta
         self.test_size = test_size
         self.random_state = random_state
         self.max_rows = max_rows
+        self.ghost_rows_count = ghost_rows_count
+        self.C = C
+        self.solver = solver
         self.params = {
             "beta": beta,
             "test_size": test_size,
             "random_state": random_state,
             "max_rows": max_rows,
+            "ghost_rows_count": ghost_rows_count,
+            "C": C,
+            "solver": solver,
         }
 
         self.model = None
@@ -33,6 +39,22 @@ class RPFA:
         for key, val in self.params.items():
             output += f"  {key:.<40} {val}\n"
         output += "="*60 + "\n"
+        self._print_skill_sequences()
+        print(output)
+
+    def _print_skill_sequences(self):
+        sequence_lengths = []
+        for (_, _), group in self.df.groupby(["user_id", "skill_id"]):
+            sequence_lengths.append(len(group))
+
+        avg_length = np.mean(sequence_lengths)
+        max_length = np.max(sequence_lengths)
+        min_length = np.min(sequence_lengths)
+
+        output = f"\nSkill Sequences:\n"
+        output += f"  {'Average sequence length':.<40} {avg_length:.2f}\n"
+        output += f"  {'Max sequence length':.<40} {max_length}\n"
+        output += f"  {'Min sequence length':.<40} {min_length}\n"
         print(output)
 
     def df_to_rpfa_df(self, df):
@@ -78,15 +100,18 @@ class RPFA:
         self.model = LogisticRegression(
             random_state=self.random_state,
             max_iter=5000,
+            C=self.C,
+            solver=self.solver,
         )
 
         self.model.fit(X_encoded, y_train)
 
     def add_ghost_rows(self, df):
+        ghost_orders = list(range(-self.ghost_rows_count, 0))
         ghost_rows = [
             {"user_id": user, "skill_id": skill, "order": o, "answer": 0}
             for (user, skill), _ in df.groupby(["user_id", "skill_id"])
-            for o in [-2, -1, 0]
+            for o in ghost_orders
         ]
         ghost_df = pd.DataFrame(ghost_rows)
         return pd.concat([ghost_df, df]).sort_values(
@@ -135,11 +160,11 @@ class RPFA:
         df["R"] = R_values
         return df
 
-    def evaluate(self):        
+    def evaluate(self):
         eval_df = self.add_ghost_rows(self.test_df)
         eval_df = self.compute_T(eval_df)
         eval_df = self.compute_R(eval_df)
-        #eval_df = eval_df[eval_df["order"] > 0]
+        #eval_df = eval_df[eval_df["order"] > 0].reset_index(drop=True)
 
         X = eval_df[["user_id", "skill_id", "T", "R"]]
         y = eval_df["answer"]
