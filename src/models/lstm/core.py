@@ -2,6 +2,7 @@ from typing import Any
 
 import numpy as np
 from pandas import DataFrame
+from sklearn.metrics import accuracy_score, roc_auc_score
 from sklearn.model_selection import train_test_split
 from tensorflow import Tensor
 from tensorflow.keras.callbacks import EarlyStopping
@@ -14,7 +15,6 @@ from tensorflow.keras.layers import (
     Dropout,
     Embedding,
     Masking,
-    Reshape,
     TimeDistributed,
 )
 from tensorflow.keras.models import Model
@@ -30,7 +30,7 @@ from src.data.formatters.lstm import (
 from src.models.base import ModelBase
 from src.models.lstm.metrics import MASK_VALUE, CustomAUC, custom_binary_crossentropy
 from src.types import LSTMInputs, LSTMParameters, ModelResult
-from src.visualization.models import model_parameters_to_string
+from src.visualization.models import model_parameters_to_string, model_result_to_string
 
 
 class LSTM(ModelBase[LSTMParameters]):
@@ -87,14 +87,7 @@ class LSTM(ModelBase[LSTMParameters]):
 
         early_stop = EarlyStopping(patience=3, restore_best_weights=True,
                                     monitor="val_auc", mode="max")
-        print("X_train shapes:")
-        for k, v in self.X_train.items():
-            print(f"  {k}: {v.shape}")
-        print(f"y_train shape: {self.y_train.shape}")
-        print(f"X_val shapes:")
-        for k, v in self.X_val.items():
-            print(f"  {k}: {v.shape}")
-        print(f"y_val shape: {self.y_val.shape}")
+
         self.history = self.model.fit(
             self.X_train,
             self.y_train,
@@ -129,30 +122,45 @@ class LSTM(ModelBase[LSTMParameters]):
                                mask_zero=True)(inputs.topic_input)
         return doc_emb, topic_emb
 
-    def _stack_features(self, inputs: LSTMInputs, doc_emb: Tensor, topic_emb: Tensor) -> Tensor:
+    def _stack_features(self, inputs: LSTMInputs, doc_emb: Tensor,
+                        topic_emb: Tensor) -> Tensor:
         return Concatenate()([
             doc_emb,
             topic_emb,
-            inputs.correct_input,      
-            inputs.difficulty_input,   
+            inputs.correct_input,
+            inputs.difficulty_input,
             inputs.response_time_input,
-            inputs.user_id_input,  
+            inputs.user_id_input,
         ])
 
     def evaluate(self, test_df: DataFrame) -> ModelResult:
         if self.model is None:
             raise ValueError("Model has not been trained yet.")
+
         lstm_df = format_df_lstm(test_df)
         sequences = build_sequences(lstm_df)
         X_test, y_test = tf_data(sequences, max_len=self.params.max_sequence_len)
 
-        results = self.model.evaluate(X_test, y_test, verbose=0)
-        return ModelResult(
-            self.params.model_name,
-            accuracy=results[0],
-            auc=results[1]
+        y_pred_proba = self.model.predict(X_test, verbose=0)
+        y_pred = (y_pred_proba >= self.params.threshold).astype(int)
+
+        y_test_flat = y_test.reshape(-1)
+        y_pred_flat = y_pred.reshape(-1)
+        y_pred_proba_flat = y_pred_proba.reshape(-1)
+
+        valid_mask = y_test_flat != MASK_VALUE
+
+        accuracy = accuracy_score(y_test_flat[valid_mask], y_pred_flat[valid_mask])
+        auc = roc_auc_score(y_test_flat[valid_mask], y_pred_proba_flat[valid_mask])
+
+        model_result = ModelResult(
+            model_name=self.params.model_name,
+            accuracy=accuracy,
+            auc=auc,
         )
-    
+        print(model_result_to_string(model_result))
+        return model_result
+
 
     def get_train_data(self)-> tuple[dict[str, np.ndarray], np.ndarray]:
         return self.X_train, self.y_train

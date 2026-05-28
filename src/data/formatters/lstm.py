@@ -68,40 +68,39 @@ def tf_data(sequences, max_len=100):
         max_len = max(len(x) for x in xs)
 
     mask_value = -1.0
-    correct_padded = pad_sequences([[c for c, _, _, _, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+    correct_padded = pad_sequences([[c for c, _, _, _, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
     # Embedding inputs pad with index 0 (the mask_zero index). An out-of-bounds
     # index like -1 is a stray GPU memory read that intermittently triggers
     # CUDA_ERROR_ILLEGAL_ADDRESS; CPU tolerates it, so it only fails on GPU.
-    document_padded = pad_sequences([[d for _, d, _, _, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=0, dtype='int32')
-    topic_padded = pad_sequences([[t for _, _, t, _, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=0, dtype='int32')
-    difficulty_padded = pad_sequences([[d for _, _, _, d, _, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
-    response_time_padded = pad_sequences([[r for _, _, _, _, r, _ in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
-    user_id_padded = pad_sequences([[u for _, _, _, _, _, u in x] for x in xs], maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+    document_padded = pad_sequences([[d for _, d, _, _, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=0, dtype="int32")
+    topic_padded = pad_sequences([[t for _, _, t, _, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=0, dtype="int32")
+    difficulty_padded = pad_sequences([[d for _, _, _, d, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
+    response_time_padded = pad_sequences([[r for _, _, _, _, r, _ in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
+    user_id_padded = pad_sequences([[u for _, _, _, _, _, u in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
 
     # Pad targets (per-timestep predictions)
-    ys_padded = pad_sequences(ys, maxlen=max_len, padding='post', value=mask_value, dtype='float32')
+    ys_padded = pad_sequences(ys, maxlen=max_len, padding="post", value=mask_value, dtype="float32")
     ys_padded = np.expand_dims(ys_padded, -1)  # (B, T) -> (B, T, 1)
 
     correct_tensor = np.expand_dims(correct_padded, axis=-1)  # (B, T) -> (B, T, 1)
     difficulty_tensor = np.expand_dims(difficulty_padded, axis=-1)
     response_time_tensor = np.expand_dims(response_time_padded, axis=-1)
     user_id_tensor = np.expand_dims(user_id_padded, axis=-1)
-    
+
     xs_dict = {
-        'correct': correct_tensor,           # (B, T, 1)
-        'document_id': document_padded,      # (B, T)
-        'topic_id': topic_padded,            # (B, T)
-        'difficulty': difficulty_tensor,     # (B, T, 1)
-        'response_time': response_time_tensor, # (B, T, 1)
-        'user_id': user_id_tensor,           # (B, T, 1)
+        "correct": correct_tensor,           # (B, T, 1)
+        "document_id": document_padded,      # (B, T)
+        "topic_id": topic_padded,            # (B, T)
+        "difficulty": difficulty_tensor,     # (B, T, 1)
+        "response_time": response_time_tensor, # (B, T, 1)
+        "user_id": user_id_tensor,           # (B, T, 1)
     }
-    
-    return xs_dict, ys_padded 
+
+    return xs_dict, ys_padded
 
 
 def build_input(max_len: int, dtype: str, name: str) -> Any:
-    from tensorflow.keras.layers import Input
+    from tensorflow.keras.layers import Input  # noqa: PLC0415
     if dtype == "float32":
         return Input(shape=(max_len, 1), dtype=dtype, name=name)
-    else:
-        return Input(shape=(max_len,), dtype=dtype, name=name)
+    return Input(shape=(max_len,), dtype=dtype, name=name)

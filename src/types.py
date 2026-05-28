@@ -20,7 +20,7 @@ class BKTParameters(ModelParameters):
 
 class PFAParameters(ModelParameters):
     model_name: str = "PFA"
-    C: float = 1.0
+    C: float = 0.0031934182756473764
     max_iter: int = 1000
     max_rows: int | None = None
     solver: str = "saga"
@@ -28,12 +28,12 @@ class PFAParameters(ModelParameters):
 
 class RPFAParameters(ModelParameters):
     model_name: str = "RPFA"
-    beta: float = 0.7
-    C: float = 1.0
-    ghost_rows_count: int = 3
+    beta: float = 0.8874993162680964
+    C: float = 0.002303296356339051
+    ghost_rows_count: int = 2
     max_iter: int = 5000
     max_rows: int | None = None
-    solver: str = "lbfgs"
+    solver: str = "liblinear"
     threshold: float = 0.5
 
 class LSTMParameters(ModelParameters):
@@ -41,15 +41,15 @@ class LSTMParameters(ModelParameters):
     activation_hidden: str = "relu"
     activation_output: str = "sigmoid"
     batch_size: int = 64
-    dropout: float = 0.122
-    dropout_dense: float = 0.3
-    emb_dim: int = 32
-    hidden_size_1: int = 128
+    dropout: float = 0.027620675107911885
+    dropout_dense: float = 0.35901859685182286
+    emb_dim: int = 64
+    hidden_size_1: int = 64
     hidden_size_2: int = 64
-    learning_rate: float = 0.00485
+    learning_rate: float = 0.0002003610914662354
     max_iter: int = 100
     max_sequence_len: int = 200
-    n_layers: int = 2
+    n_layers: int = 1
     patience: int = 3
     threshold: float = 0.5
 
