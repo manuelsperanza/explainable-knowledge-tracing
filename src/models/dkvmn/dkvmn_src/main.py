@@ -1,8 +1,7 @@
 import os
+
 import numpy as np
 import torch
-
-from models.dkvmn_folder.load_data import DATA
 from models.dkvmn_folder.model import DKVMNModel
 from models.dkvmn_folder.run import run_epoch
 
@@ -42,7 +41,7 @@ def main():
     device = torch.device(
         f"cuda:{gpu}"
         if gpu >= 0 and torch.cuda.is_available()
-        else "cpu"
+        else "cpu",
     )
 
     print(f"Device: {device}")
@@ -53,15 +52,15 @@ def main():
 
     dat = DATA_V2(
         n_question=n_question,
-        seqlen=seqlen
+        seqlen=seqlen,
     )
 
     train_q, train_qa, train_t, train_d = dat.load_data(
-        os.path.join(data_dir, data_name + "_train1.csv")
+        os.path.join(data_dir, data_name + "_train1.csv"),
     )
 
     valid_q, valid_qa, valid_t, valid_d = dat.load_data(
-        os.path.join(data_dir, data_name + "_valid1.csv")
+        os.path.join(data_dir, data_name + "_valid1.csv"),
     )
 
     print(f"Train: {train_q.shape}")
@@ -85,13 +84,13 @@ def main():
     optimizer = torch.optim.SGD(
         model.parameters(),
         lr=lr,
-        momentum=momentum
+        momentum=momentum,
     )
 
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer,
         step_size=20,
-        gamma=0.667
+        gamma=0.667,
     )
 
     os.makedirs(save_dir, exist_ok=True)
@@ -111,7 +110,7 @@ def main():
             optimizer,
             batch_size,
             device,
-            is_train=True
+            is_train=True,
         )
 
         va_loss, va_acc, va_auc = run_epoch(
@@ -123,7 +122,7 @@ def main():
             optimizer,
             batch_size,
             device,
-            is_train=False
+            is_train=False,
         )
 
         scheduler.step()
@@ -135,7 +134,7 @@ def main():
             f"auc {tr_auc:.4f} | "
             f"valid loss {va_loss:.4f} "
             f"acc {va_acc:.4f} "
-            f"auc {va_auc:.4f}"
+            f"auc {va_auc:.4f}",
         )
 
         # Save best model
@@ -146,12 +145,12 @@ def main():
 
             torch.save(
                 model.state_dict(),
-                os.path.join(save_dir, "best_model.pt")
+                os.path.join(save_dir, "best_model.pt"),
             )
 
             print(
                 f"  → Nouveau meilleur modèle sauvegardé "
-                f"(epoch {epoch}, valid AUC {best_auc:.4f})"
+                f"(epoch {epoch}, valid AUC {best_auc:.4f})",
             )
 
     print("\nTraining terminé")
@@ -161,7 +160,7 @@ def main():
 
     test_path = os.path.join(
         data_dir,
-        data_name + "_test.csv"
+        data_name + "_test.csv",
     )
 
     if os.path.exists(test_path):
@@ -171,8 +170,8 @@ def main():
         model.load_state_dict(
             torch.load(
                 os.path.join(save_dir, "best_model.pt"),
-                map_location=device
-            )
+                map_location=device,
+            ),
         )
 
         te_loss, te_acc, te_auc = run_epoch(
@@ -184,14 +183,14 @@ def main():
             optimizer,
             batch_size,
             device,
-            is_train=False
+            is_train=False,
         )
 
         print(
             f"Test | "
             f"loss {te_loss:.4f} "
             f"acc {te_acc:.4f} "
-            f"auc {te_auc:.4f}"
+            f"auc {te_auc:.4f}",
         )
 
 

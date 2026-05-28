@@ -1,0 +1,158 @@
+from typing import Any
+
+import numpy as np
+from pandas import DataFrame
+from sklearn.model_selection import train_test_split
+from tensorflow import Tensor
+from tensorflow.keras.callbacks import EarlyStopping
+from tensorflow.keras.layers import (
+    LSTM as KERAS_LSTM,
+)
+from tensorflow.keras.layers import (
+    Concatenate,
+    Dense,
+    Dropout,
+    Embedding,
+    Masking,
+    Reshape,
+    TimeDistributed,
+)
+from tensorflow.keras.models import Model
+from tensorflow.keras.optimizers import Adam
+from tensorflow.keras.regularizers import L2
+
+from src.data.formatters.lstm import (
+    build_input,
+    build_sequences,
+    format_df_lstm,
+    tf_data,
+)
+from src.models.base import ModelBase
+from src.models.lstm.metrics import MASK_VALUE, CustomAUC, custom_binary_crossentropy
+from src.types import LSTMInputs, LSTMParameters, ModelResult
+from src.visualization.models import model_parameters_to_string
+
+
+class LSTM(ModelBase[LSTMParameters]):
+    def __init__(self, parameters: LSTMParameters | None = None) -> None:
+        super().__init__(parameters or LSTMParameters())
+        self.model: Model[Any, Any] | None = None
+        self.history: Any = None
+
+    def print_parameters(self) -> None:
+        print(model_parameters_to_string("LSTM", self.params))
+
+    def train(self, train_df: DataFrame) -> None:
+        lstm_df = format_df_lstm(train_df)
+        n_documents = lstm_df["document_id_enc"].max() + 1
+        n_topics = int(lstm_df["topic_id"].max()) + 1
+        inputs = self._build_inputs()
+        doc_emb, topic_emb = self._build_embeddings(inputs, n_documents, n_topics)
+        x = self._stack_features(inputs, doc_emb, topic_emb)
+
+        x = Masking(mask_value=MASK_VALUE)(x)
+
+        x = KERAS_LSTM(self.params.hidden_size_1, dropout=self.params.dropout,
+                       return_sequences=True,
+                 use_cudnn=False)(x)
+        x = Dropout(self.params.dropout_dense)(x)
+
+        if self.params.n_layers > 1:
+            x = KERAS_LSTM(self.params.hidden_size_2, dropout=self.params.dropout,
+                           return_sequences=True, use_cudnn=False)(x)
+            x = Dropout(self.params.dropout_dense)(x)
+
+        x = TimeDistributed(Dense(32, activation=self.params.activation_hidden,
+                                  kernel_regularizer=L2(0.001)))(x)
+        x = Dropout(self.params.dropout_dense)(x)
+        output = TimeDistributed(Dense(1, activation=self.params.activation_output))(x)
+
+        self.model = Model(
+            inputs=inputs.as_list(),
+            outputs=output,
+        )
+        self.model.compile(
+            optimizer=Adam(learning_rate=self.params.learning_rate),
+            loss=custom_binary_crossentropy,
+            metrics=[CustomAUC()],
+        )
+        sequences = build_sequences(lstm_df)
+        train_sequences, val_sequences = train_test_split(sequences,
+                                        test_size=0.2, shuffle=False)
+
+        self.X_train, self.y_train = tf_data(train_sequences,
+                                        max_len=self.params.max_sequence_len)
+        self.X_val, self.y_val = tf_data(val_sequences,
+                                        max_len=self.params.max_sequence_len)
+
+        early_stop = EarlyStopping(patience=3, restore_best_weights=True,
+                                    monitor="val_auc", mode="max")
+        print("X_train shapes:")
+        for k, v in self.X_train.items():
+            print(f"  {k}: {v.shape}")
+        print(f"y_train shape: {self.y_train.shape}")
+        print(f"X_val shapes:")
+        for k, v in self.X_val.items():
+            print(f"  {k}: {v.shape}")
+        print(f"y_val shape: {self.y_val.shape}")
+        self.history = self.model.fit(
+            self.X_train,
+            self.y_train,
+            epochs=100,
+            batch_size=64,
+            validation_data=(self.X_val, self.y_val),
+            callbacks=[early_stop],
+            verbose=0,
+        )
+
+    def _build_inputs(self) -> LSTMInputs:
+        return LSTMInputs(
+            correct_input=build_input(self.params.max_sequence_len,
+                                    "float32", "correct"),
+            document_input=build_input(self.params.max_sequence_len,
+                                    "int32", "document_id"),
+            topic_input=build_input(self.params.max_sequence_len,
+                                    "int32", "topic_id"),
+            difficulty_input=build_input(self.params.max_sequence_len,
+                                    "float32", "difficulty"),
+            response_time_input=build_input(self.params.max_sequence_len,
+                                    "float32", "response_time"),
+            user_id_input=build_input(self.params.max_sequence_len,
+                                    "float32", "user_id"),
+        )
+
+    def _build_embeddings(self, inputs: LSTMInputs, n_documents: int, n_topics: int,
+                          ) -> tuple[Tensor, Tensor]:
+        doc_emb = Embedding(n_documents + 1, self.params.emb_dim,
+                             mask_zero=True)(inputs.document_input)
+        topic_emb = Embedding(n_topics + 1, self.params.emb_dim,
+                               mask_zero=True)(inputs.topic_input)
+        return doc_emb, topic_emb
+
+    def _stack_features(self, inputs: LSTMInputs, doc_emb: Tensor, topic_emb: Tensor) -> Tensor:
+        return Concatenate()([
+            doc_emb,
+            topic_emb,
+            inputs.correct_input,      
+            inputs.difficulty_input,   
+            inputs.response_time_input,
+            inputs.user_id_input,  
+        ])
+
+    def evaluate(self, test_df: DataFrame) -> ModelResult:
+        if self.model is None:
+            raise ValueError("Model has not been trained yet.")
+        lstm_df = format_df_lstm(test_df)
+        sequences = build_sequences(lstm_df)
+        X_test, y_test = tf_data(sequences, max_len=self.params.max_sequence_len)
+
+        results = self.model.evaluate(X_test, y_test, verbose=0)
+        return ModelResult(
+            self.params.model_name,
+            accuracy=results[0],
+            auc=results[1]
+        )
+    
+
+    def get_train_data(self)-> tuple[dict[str, np.ndarray], np.ndarray]:
+        return self.X_train, self.y_train

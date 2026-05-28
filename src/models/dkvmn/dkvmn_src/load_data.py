@@ -1,10 +1,10 @@
-import numpy as np
 import math
+
+import numpy as np
 
 
 class DATA:
-    """
-    Reads the 5-line-per-student format produced by conversion_v2.py:
+    """Reads the 5-line-per-student format produced by conversion_v2.py:
         <count>
         <question indices>
         <binary answers>
@@ -12,20 +12,19 @@ class DATA:
         <difficulty buckets>
     Returns zero-padded arrays of shape (n_students, seqlen).
     """
-    def __init__(self, n_question, seqlen, separate_char=','):
+    def __init__(self, n_question, seqlen, separate_char=","):
         self.n_question    = n_question
         self.seqlen        = seqlen
         self.separate_char = separate_char
 
     def _parse_int_line(self, line):
         tokens = line.split(self.separate_char)
-        while tokens and tokens[-1] == '':
+        while tokens and tokens[-1] == "":
             tokens.pop()
         return [int(t) for t in tokens]
 
     def load_data(self, path):
-        """
-        Returns
+        """Returns:
         -------
         q_arr    : (N, seqlen) int64  — question indices, 0=pad
         qa_arr   : (N, seqlen) int64  — qa indices,       0=pad
@@ -34,7 +33,7 @@ class DATA:
         """
         q_data, qa_data, t_data, d_data = [], [], [], []
 
-        with open(path, 'r') as f:
+        with open(path) as f:
             lines = [l.strip() for l in f if l.strip()]
 
         i = 0

@@ -19,8 +19,63 @@ dependencies = [
     "matplotlib",
     "ipykernel",
     "torch",
-    "optuna"
+    "pydantic"
 ]
+
+[project.optional-dependencies]
+dev = [
+    "pandas-stubs",
+    "types-tensorflow",
+    "mypy",
+    "ruff",
+    "optuna",
+]
+
+[project.scripts]
+M7-sa = "src.main:static_analysis"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
+
+[tool.ruff]
+fix = true
+line-length = 90
+src = ["main.py"]
+target-version = "py312"
+exclude = ["src/main.py", "dkvmn_src", "explainability", "preprocessing.py"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "T201",
+    "RUF001",
+    "D100",
+    "D101",
+    "D102",
+    "D103",
+    "D104",
+    "D107",
+    "N802",
+    "N803",
+    "N806",
+    "EM101",
+    "TRY003",
+    "TRY300",
+    "EM102"
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+pretty = true
+strict = true
+exclude = ["src/main.py", "src/models/dkvmn/dkvmn_src", "explainability", "preprocessing.py"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "pyBKT.*"]
+ignore_missing_imports = true

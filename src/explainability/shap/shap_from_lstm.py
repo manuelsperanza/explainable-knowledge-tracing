@@ -1,19 +1,20 @@
-from matplotlib import pyplot as plt
 import numpy as np
 import tensorflow as tf
+from matplotlib import pyplot as plt
+from tensorflow.keras.layers import Concatenate, Dropout, Input, Lambda, Masking, Reshape
 from tensorflow.keras.models import Model
-from tensorflow.keras.layers import Input, Concatenate, Masking, Reshape, Lambda, Dropout
+
 from src.explainability.shap.core import SHAP
-from src.models.lstm import LSTM_Model
+from src.models.lstm.core import LSTM
 
 MASK_VALUE = -1.0
 
 # Human-readable names for each SHAP input slot.
-_INPUT_KEYS = ['correct', 'doc_emb', 'topic_emb', 'difficulty', 'response_time', 'user_id']
+_INPUT_KEYS = ["correct", "doc_emb", "topic_emb", "difficulty", "response_time", "user_id"]
 
 
 class SHAPFromLstm(SHAP):
-    def __init__(self, model: LSTM_Model, quick: bool = False):
+    def __init__(self, model: LSTM, quick: bool = False):
         self.X_train, self.y_train = model.get_train_data()
         seq_len    = model.sequence_len
         self._quick = quick
@@ -39,14 +40,14 @@ class SHAPFromLstm(SHAP):
             l for l in model.model.layers
             if isinstance(l, tf.keras.layers.TimeDistributed)
         ]
-        dropout_rate = model.params['dropout_dense']
+        dropout_rate = model.params.dropout_dense
 
-        correct_in   = Input(shape=(seq_len,),         dtype='float32', name='shap_correct')
-        doc_emb_in   = Input(shape=(seq_len, emb_dim), dtype='float32', name='shap_doc_emb')
-        topic_emb_in = Input(shape=(seq_len, emb_dim), dtype='float32', name='shap_topic_emb')
-        diff_in      = Input(shape=(seq_len,),         dtype='float32', name='shap_difficulty')
-        rt_in        = Input(shape=(seq_len,),         dtype='float32', name='shap_rt')
-        uid_in       = Input(shape=(seq_len,),         dtype='float32', name='shap_uid')
+        correct_in   = Input(shape=(seq_len,),         dtype="float32", name="shap_correct")
+        doc_emb_in   = Input(shape=(seq_len, emb_dim), dtype="float32", name="shap_doc_emb")
+        topic_emb_in = Input(shape=(seq_len, emb_dim), dtype="float32", name="shap_topic_emb")
+        diff_in      = Input(shape=(seq_len,),         dtype="float32", name="shap_difficulty")
+        rt_in        = Input(shape=(seq_len,),         dtype="float32", name="shap_rt")
+        uid_in       = Input(shape=(seq_len,),         dtype="float32", name="shap_uid")
 
         x = Concatenate()([
             doc_emb_in,
@@ -71,11 +72,11 @@ class SHAPFromLstm(SHAP):
         x = td_dense_layers[1](x)
 
         # Lambda layer so model.layers[-1].output is 1-D (SHAP requirement)
-        out = Lambda(lambda z: z[:, -1, 0], name='last_timestep')(x)
+        out = Lambda(lambda z: z[:, -1, 0], name="last_timestep")(x)
 
         shap_model = Model(
             inputs=[correct_in, doc_emb_in, topic_emb_in, diff_in, rt_in, uid_in],
-            outputs=out
+            outputs=out,
         )
 
         n_bg = 10 if quick else 50
@@ -89,12 +90,12 @@ class SHAPFromLstm(SHAP):
     def _make_inputs(self, sl):
         X = self.X_train
         return [
-            X['correct'][sl].astype(np.float32),
-            self._embed(X['document_id'][sl], self._doc_w),
-            self._embed(X['topic_id'][sl],    self._topic_w),
-            X['difficulty'][sl].astype(np.float32),
-            X['response_time'][sl].astype(np.float32),
-            X['user_id'][sl].astype(np.float32),
+            X["correct"][sl].astype(np.float32),
+            self._embed(X["document_id"][sl], self._doc_w),
+            self._embed(X["topic_id"][sl],    self._topic_w),
+            X["difficulty"][sl].astype(np.float32),
+            X["response_time"][sl].astype(np.float32),
+            X["user_id"][sl].astype(np.float32),
         ]
 
     def explain(self):
@@ -115,7 +116,7 @@ class SHAPFromLstm(SHAP):
         shap_values[0] *= mask               # zero padded timesteps on 'correct'
         return shap_values
 
-    _CONT = {0: 'correct', 3: 'difficulty', 4: 'response_time', 5: 'user_id'}
+    _CONT = {0: "correct", 3: "difficulty", 4: "response_time", 5: "user_id"}
 
     @staticmethod
     def _valid_range(sv_correct):
@@ -200,19 +201,19 @@ class SHAPFromLstm(SHAP):
         first_t, last_t = self._valid_range(shap_values[0])
         if zoom:
             sv = sv[:, first_t:last_t]
-            x_label = f'Timestep  (shown: {first_t}–{last_t - 1})'
+            x_label = f"Timestep  (shown: {first_t}–{last_t - 1})"
         else:
-            x_label = 'Timestep  (0–199)'
+            x_label = "Timestep  (0–199)"
 
         abs_max = np.abs(sv).max() or 1.0
         fig, ax = plt.subplots(figsize=(12, max(3, sv.shape[0] * 0.6)))
-        im = ax.imshow(sv, aspect='auto', cmap='RdBu_r',
+        im = ax.imshow(sv, aspect="auto", cmap="RdBu_r",
                        vmin=-abs_max, vmax=abs_max)
-        plt.colorbar(im, ax=ax, label='SHAP value  (red=↑ correct, blue=↓ correct)')
+        plt.colorbar(im, ax=ax, label="SHAP value  (red=↑ correct, blue=↓ correct)")
         ax.set_xlabel(x_label)
-        ax.set_ylabel('Student')
+        ax.set_ylabel("Student")
         ax.set_yticks(range(sv.shape[0]))
-        ax.set_yticklabels([f'S{i+1}' for i in range(sv.shape[0])])
-        ax.set_title(f'SHAP values — feature: {key}')
+        ax.set_yticklabels([f"S{i+1}" for i in range(sv.shape[0])])
+        ax.set_title(f"SHAP values — feature: {key}")
         plt.tight_layout()
         plt.show()

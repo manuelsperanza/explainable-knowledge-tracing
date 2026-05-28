@@ -1,11 +1,11 @@
 import shap
 
 
-class SHAP():
+class SHAP:
     def __init__(self, model, background):
         self.explainer = shap.GradientExplainer(
            model,
-           background
+           background,
         )
 
     def explain(self, samples, nsamples: int = 200):

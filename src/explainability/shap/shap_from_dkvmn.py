@@ -1,15 +1,15 @@
-from matplotlib import pyplot as plt
 import numpy as np
-import torch
 import shap
-from src.models.dkvmn import DKVMN_Model
+import torch
+from matplotlib import pyplot as plt
 
-_INPUT_KEYS = ['qa', 'topic', 'difficulty']
+from src.models.dkvmn.core import DKVMN
+
+_INPUT_KEYS = ["qa", "topic", "difficulty"]
 
 
 class SHAPFromDkvmn:
-    """
-    SHAP explanations for DKVMN using KernelExplainer (model-agnostic).
+    """SHAP explanations for DKVMN using KernelExplainer (model-agnostic).
 
     Two key design choices vs a naive implementation
     ------------------------------------------------
@@ -26,12 +26,12 @@ class SHAPFromDkvmn:
        and sample values and creates non-contiguous patterns.
     """
 
-    def __init__(self, model: DKVMN_Model, quick: bool = False,
+    def __init__(self, model: DKVMN, quick: bool = False,
                  last_n_steps: int = 10):
         self._model_obj    = model
         self._device       = model.device
-        self._n_question   = model.params['n_question']
-        self._seq_len      = model.params['seqlen']
+        self._n_question   = model.params["n_question"]
+        self._seq_len      = model.params["seqlen"]
         self._last_n_steps = last_n_steps
         self._quick        = quick
 
@@ -48,8 +48,7 @@ class SHAPFromDkvmn:
     # ── helpers ───────────────────────────────────────────────────────────
 
     def _last_real_t(self, qa_arr):
-        """
-        Index of the last non-padded timestep for each row.
+        """Index of the last non-padded timestep for each row.
         Original data is left-aligned so (nonzeros).sum()-1 works here.
         """
         lengths = (qa_arr != 0).sum(axis=1)
@@ -57,8 +56,7 @@ class SHAPFromDkvmn:
 
     @staticmethod
     def _last_nonzero_idx(qa_full):
-        """
-        Actual index of the last non-zero element per row — robust to gaps.
+        """Actual index of the last non-zero element per row — robust to gaps.
         Uses argmax on the flipped mask (O(T) per row, fully vectorised).
         Returns (B,) int64 array; rows with all zeros get index 0.
         """
@@ -69,8 +67,7 @@ class SHAPFromDkvmn:
         return np.where(has_data, T - 1 - flipped_argmax, 0).astype(np.int64)
 
     def _make_window_flat(self, sl):
-        """
-        Flat matrix (n_rows, 3*N): last N real steps of each sequence,
+        """Flat matrix (n_rows, 3*N): last N real steps of each sequence,
         left-aligned inside the window (real data at 0..n_real-1).
         """
         N  = self._last_n_steps
@@ -95,8 +92,7 @@ class SHAPFromDkvmn:
         return np.concatenate([flat_qa, flat_t, flat_d], axis=1)
 
     def _make_predict_fn(self, qa_full_ctx, t_full_ctx, d_full_ctx, window_start):
-        """
-        Build a per-student predict function for KernelExplainer.
+        """Build a per-student predict function for KernelExplainer.
 
         The function takes a flat window (B, 3*N) and:
           - copies the student's early history (0..window_start-1) into every row
@@ -203,7 +199,7 @@ class SHAPFromDkvmn:
 
     # ── display helpers (unchanged) ───────────────────────────────────────
 
-    _CONT = {0: 'qa', 1: 'topic', 2: 'difficulty'}
+    _CONT = {0: "qa", 1: "topic", 2: "difficulty"}
 
     @staticmethod
     def _valid_range(sv_qa):
@@ -285,19 +281,19 @@ class SHAPFromDkvmn:
         first_t, last_t = self._valid_range(shap_values[0])
         if zoom:
             sv = sv[:, first_t:last_t]
-            x_label = f'Timestep  (shown: {first_t}–{last_t - 1})'
+            x_label = f"Timestep  (shown: {first_t}–{last_t - 1})"
         else:
-            x_label = f'Timestep  (0–{self._seq_len - 1})'
+            x_label = f"Timestep  (0–{self._seq_len - 1})"
 
         abs_max = np.abs(sv).max() or 1.0
         fig, ax = plt.subplots(figsize=(12, max(3, sv.shape[0] * 0.6)))
-        im = ax.imshow(sv, aspect='auto', cmap='RdBu_r',
+        im = ax.imshow(sv, aspect="auto", cmap="RdBu_r",
                        vmin=-abs_max, vmax=abs_max)
-        plt.colorbar(im, ax=ax, label='SHAP value  (red=↑ correct, blue=↓ correct)')
+        plt.colorbar(im, ax=ax, label="SHAP value  (red=↑ correct, blue=↓ correct)")
         ax.set_xlabel(x_label)
-        ax.set_ylabel('Student')
+        ax.set_ylabel("Student")
         ax.set_yticks(range(sv.shape[0]))
-        ax.set_yticklabels([f'S{i+1}' for i in range(sv.shape[0])])
-        ax.set_title(f'SHAP values — feature: {key}')
+        ax.set_yticklabels([f"S{i+1}" for i in range(sv.shape[0])])
+        ax.set_title(f"SHAP values — feature: {key}")
         plt.tight_layout()
         plt.show()

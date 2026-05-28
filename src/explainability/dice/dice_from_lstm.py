@@ -1,14 +1,13 @@
+import numpy as np
 import pandas as pd
+import tensorflow as tf
 from IPython.display import display
 
 from src.explainability.dice.core import DiCE
-from src.models.lstm import LSTM_Model
+from src.models.lstm.core import LSTM
 
-import numpy as np
-import tensorflow as tf
-import dice_ml
 
-def get_dice_data_from_lstm(model: LSTM_Model):
+def get_dice_data_from_lstm(model: LSTM):
     X, y = model.get_train_data()
 
     y = y[:, -1, 0]
@@ -34,7 +33,7 @@ def get_dice_data_from_lstm(model: LSTM_Model):
 
     X_flat = np.concatenate(flat_parts, axis=1).astype(np.float64)
     df = pd.DataFrame(X_flat, columns=feature_names)
-    df['target'] = y.astype(int)
+    df["target"] = y.astype(int)
 
     return df, feature_names
 
@@ -56,12 +55,12 @@ class LSTMWrapper(tf.keras.Model):
         correct = tf.round(inputs[:, 0:split_size])
         document = tf.cast(
             inputs[:, split_size:2*split_size],
-            tf.int32
+            tf.int32,
         )
 
         topic = tf.cast(
             inputs[:, 2*split_size:3*split_size],
-            tf.int32
+            tf.int32,
         )
         difficulty = inputs[:, 3*split_size:4*split_size]
         response_time = inputs[:, 4*split_size:5*split_size]
@@ -72,23 +71,23 @@ class LSTMWrapper(tf.keras.Model):
             topic,
             difficulty,
             response_time,
-            user_id
+            user_id,
         ])
         return tf.squeeze(preds[:, -1, :], axis=-1)
 
 
 class DiCEFromLstm(DiCE):
-    def __init__(self, model : LSTM_Model):
+    def __init__(self, model : LSTM):
         df, feature_names = get_dice_data_from_lstm(model)
         self.sequence_len = model.sequence_len
         wrapper = LSTMWrapper(
             model.model,
-            model.sequence_len
+            model.sequence_len,
         )
         super().__init__(
             dataframe=df,
             feature_names=feature_names,
-            wrapper_model=wrapper
+            wrapper_model=wrapper,
         )
         # DiCE internally casts all continuous features to float32, but pandas
         # raises on assigning float64 scalars into float32 columns during CF
@@ -98,16 +97,16 @@ class DiCEFromLstm(DiCE):
             data_iface.data_df[col] = data_iface.data_df[col].astype(np.float64)
 
     _FEATURE_LABELS = {
-        0: 'correct',
-        1: 'document_id',
-        2: 'topic_id',
-        3: 'difficulty',
-        4: 'response_time',
-        5: 'user_id',
+        0: "correct",
+        1: "document_id",
+        2: "topic_id",
+        3: "difficulty",
+        4: "response_time",
+        5: "user_id",
     }
 
     def _readable_col(self, col):
-        _, feat_idx, t = col.split('_')
+        _, feat_idx, t = col.split("_")
         return f"{self._FEATURE_LABELS.get(int(feat_idx), col)}_t{t}"
 
     def visualize_diff(self, query_df, cf):
@@ -128,13 +127,13 @@ class DiCEFromLstm(DiCE):
         correct_cols = [c for c in changed if c.startswith("feature_0_")]
 
         q = query_df[changed].rename(columns=rename)
-        q.insert(0, 'outcome', cf.cf_examples_list[0].test_instance_df['target'].values[0])
+        q.insert(0, "outcome", cf.cf_examples_list[0].test_instance_df["target"].values[0])
 
         r = cfs_df[changed].copy().reset_index(drop=True)
         for c in correct_cols:
             r[c] = r[c].round().astype(int)
         r = r.rename(columns=rename)
-        r.insert(0, 'outcome', cfs_df['target'].values)
+        r.insert(0, "outcome", cfs_df["target"].values)
 
         print("Query (original):")
         display(q)
@@ -173,6 +172,6 @@ class DiCEFromLstm(DiCE):
             permitted_range=permitted_range,
             sample_size=sample_size,
             limit_steps_ls=limit_steps,
-            posthoc_sparsity_param=None
+            posthoc_sparsity_param=None,
         )
         return cf

@@ -1,21 +1,21 @@
+import dice_ml
 import numpy as np
 import pandas as pd
 import torch
-import dice_ml
 from IPython.display import display
 
 from src.explainability.dice.core import DiCE
-from src.models.dkvmn import DKVMN_Model
+from src.models.dkvmn.core import DKVMN
 
 
-def get_dice_data_from_dkvmn(model: DKVMN_Model):
+def get_dice_data_from_dkvmn(model: DKVMN):
     q_arr  = np.concatenate([model._train_q,  model._valid_q],  axis=0)
     qa_arr = np.concatenate([model._train_qa, model._valid_qa], axis=0)
     t_arr  = np.concatenate([model._train_t,  model._valid_t],  axis=0)
     d_arr  = np.concatenate([model._train_d,  model._valid_d],  axis=0)
 
-    n_question = model.params['n_question']
-    seqlen     = model.params['seqlen']
+    n_question = model.params["n_question"]
+    seqlen     = model.params["seqlen"]
 
     correct_arr = np.where(
         q_arr > 0,
@@ -54,7 +54,7 @@ def get_dice_data_from_dkvmn(model: DKVMN_Model):
 
     X_flat = np.concatenate(parts, axis=1)
     df = pd.DataFrame(X_flat, columns=feature_names)
-    df['target'] = targets.astype(int)
+    df["target"] = targets.astype(int)
 
     return df, feature_names
 
@@ -108,30 +108,30 @@ class DKVMNWrapper:
 
 class DiCEFromDkvmn(DiCE):
     _FEATURE_LABELS = {
-        0: 'correct',
-        1: 'question_id',
-        2: 'topic_id',
-        3: 'difficulty',
+        0: "correct",
+        1: "question_id",
+        2: "topic_id",
+        3: "difficulty",
     }
 
-    def __init__(self, model: DKVMN_Model):
+    def __init__(self, model: DKVMN):
         df, feature_names = get_dice_data_from_dkvmn(model)
-        self.sequence_len = model.params['seqlen']
-        self.n_question   = model.params['n_question']
+        self.sequence_len = model.params["seqlen"]
+        self.n_question   = model.params["n_question"]
 
         wrapper = DKVMNWrapper(
             model.model,
-            model.params['n_question'],
-            model.params['seqlen'],
+            model.params["n_question"],
+            model.params["seqlen"],
             model.device,
         )
 
         data_obj  = dice_ml.Data(
             dataframe=df,
             continuous_features=feature_names,
-            outcome_name='target',
+            outcome_name="target",
         )
-        model_obj = dice_ml.Model(model=wrapper, backend='sklearn')
+        model_obj = dice_ml.Model(model=wrapper, backend="sklearn")
         self.exp  = dice_ml.Dice(data_obj, model_obj)
 
         data_iface = self.exp.data_interface
@@ -139,12 +139,11 @@ class DiCEFromDkvmn(DiCE):
             data_iface.data_df[col] = data_iface.data_df[col].astype(np.float64)
 
     def _readable_col(self, col: str) -> str:
-        _, feat_idx, t = col.split('_')
+        _, feat_idx, t = col.split("_")
         return f"{self._FEATURE_LABELS.get(int(feat_idx), col)}_t{t}"
 
     def get_uncertain_query(self, n_candidates: int = 500):
-        """
-        Return the row whose predicted probability is closest to 0.5
+        """Return the row whose predicted probability is closest to 0.5
         (i.e. the model is most uncertain about it) — easiest for DiCE to flip.
         Searches among the first `n_candidates` rows of the dataset.
         """
@@ -223,15 +222,15 @@ class DiCEFromDkvmn(DiCE):
 
         # Original query
         q = query_df[changed].rename(columns=rename)
-        q.insert(0, 'outcome',
-                 cf.cf_examples_list[0].test_instance_df['target'].values[0])
+        q.insert(0, "outcome",
+                 cf.cf_examples_list[0].test_instance_df["target"].values[0])
 
         # Counterfactuals — round correct back to 0/1
         r = cfs_df[changed].copy().reset_index(drop=True)
         for c in correct_cols:
             r[c] = r[c].round().astype(int)
         r = r.rename(columns=rename)
-        r.insert(0, 'outcome', cfs_df['target'].values)
+        r.insert(0, "outcome", cfs_df["target"].values)
 
         print("Query (original):")
         display(q)
