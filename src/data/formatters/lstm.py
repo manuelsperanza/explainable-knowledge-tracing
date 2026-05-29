@@ -23,7 +23,15 @@ class LSTMFormatter:
         if train:
             df["document_id_enc"] = self.encoders.fit_transform(df["document_id"]) + 1
         else:
-            df["document_id_enc"] = self.encoders.transform(df["document_id"]) + 1
+            # Known docs keep their training codes (1..N); 0 is reserved for padding.
+            # Documents unseen during training (cold-start items) are mapped to a
+            # dedicated out-of-vocabulary index (N+1), which the embedding already
+            # has a free slot for.
+            doc_to_code = {doc: i + 1 for i, doc in enumerate(self.encoders.classes_)}
+            unknown_code = len(self.encoders.classes_) + 1
+            df["document_id_enc"] = (
+                df["document_id"].map(doc_to_code).fillna(unknown_code).astype(int)
+            )
 
         df = df.sort_values(["user_id", "topic_name", "start_time"])
         df = df.rename(columns={"topic_name": "skill_name"})

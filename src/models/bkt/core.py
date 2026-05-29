@@ -9,8 +9,8 @@ from sklearn.metrics import accuracy_score
 
 from src.data.formatters import format_df_bkt
 from src.models.base import ModelBase
+from src.models.visualization import model_result_to_string
 from src.types import BKTParameters, ModelResult
-from src.visualization.models import model_result_to_string
 
 _orig_log_loss_internal = _skl_clf._log_loss # noqa: SLF001
 

@@ -29,8 +29,8 @@ from src.data.formatters.lstm import (
 )
 from src.models.base import ModelBase
 from src.models.lstm.metrics import MASK_VALUE, CustomAUC, custom_binary_crossentropy
+from src.models.visualization import model_parameters_to_string, model_result_to_string
 from src.types import LSTMInputs, LSTMParameters, ModelResult
-from src.visualization.models import model_parameters_to_string, model_result_to_string
 
 
 class LSTM(ModelBase[LSTMParameters]):

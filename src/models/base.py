@@ -2,8 +2,8 @@ from abc import ABC, abstractmethod
 
 from pandas import DataFrame
 
+from src.models.visualization import model_parameters_to_string
 from src.types import ModelParameters, ModelResult
-from src.visualization.models import model_parameters_to_string
 
 
 class ModelBase[P: ModelParameters](ABC):

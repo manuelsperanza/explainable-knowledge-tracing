@@ -4,17 +4,18 @@ import torch
 from pandas import DataFrame
 from sklearn.model_selection import train_test_split
 
-from src.data.formatters import format_df_dkvmn
+from src.data.formatters import DKVMNFormatter
 from src.models.base import ModelBase
 from src.models.dkvmn.dkvmn_src.model import DKVMNModel
 from src.models.dkvmn.dkvmn_src.run import run_epoch
+from src.models.visualization import model_result_to_string
 from src.types import DKVMNParameters, ModelResult
-from src.visualization.models import model_result_to_string
 
 
 class DKVMN(ModelBase[DKVMNParameters]):
     def __init__(self, parameters: DKVMNParameters | None = None) -> None:
         super().__init__(parameters or DKVMNParameters())
+        self.formatter = DKVMNFormatter(seq_len=self.params.seqlen)
         self.model: DKVMNModel | None = None
         self.device  = torch.device(
             f"cuda:{self.params.gpu}" if self.params.gpu >= 0
@@ -23,7 +24,7 @@ class DKVMN(ModelBase[DKVMNParameters]):
 
 
     def train(self, train_df: DataFrame) -> None:
-        dkvmn_data = format_df_dkvmn(train_df)
+        dkvmn_data = self.formatter.format_df_dkvmn(train_df, train=True)
         meta = dkvmn_data["meta"]
         self.n_question   = meta["n_question"]
         self.n_topic      = meta["n_topic"]
@@ -117,7 +118,7 @@ class DKVMN(ModelBase[DKVMNParameters]):
 
 
     def evaluate(self, test_df:DataFrame) -> ModelResult:
-        test_data = format_df_dkvmn(test_df)
+        test_data = self.formatter.format_df_dkvmn(test_df)
 
         _, test_acc, test_auc = run_epoch(  # type: ignore[no-untyped-call]
             self.model,

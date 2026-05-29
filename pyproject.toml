@@ -42,7 +42,7 @@ fix = true
 line-length = 90
 src = ["main.py"]
 target-version = "py312"
-exclude = ["src/main.py", "dkvmn_src", "explainability", "preprocessing.py"]
+exclude = ["src/main.py", "dkvmn_src", "explainability", "M7.ipynb"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -74,7 +74,7 @@ convention = "google"
 [tool.mypy]
 pretty = true
 strict = true
-exclude = ["src/main.py", "src/models/dkvmn/dkvmn_src", "explainability", "preprocessing.py"]
+exclude = ["src/main.py", "src/models/dkvmn/dkvmn_src", "explainability", "M7.ipynb"]
 
 [[tool.mypy.overrides]]
 module = ["sklearn.*", "pyBKT.*"]

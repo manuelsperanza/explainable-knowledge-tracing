@@ -8,8 +8,8 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from src.data.formatters import format_df_pfa
 from src.models.base import ModelBase
+from src.models.visualization import model_parameters_to_string, model_result_to_string
 from src.types import ModelResult, PFAParameters
-from src.visualization.models import model_parameters_to_string, model_result_to_string
 
 
 class PFA(ModelBase[PFAParameters]):
