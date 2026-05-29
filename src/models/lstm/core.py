@@ -22,9 +22,9 @@ from tensorflow.keras.optimizers import Adam
 from tensorflow.keras.regularizers import L2
 
 from src.data.formatters.lstm import (
+    LSTMFormatter,
     build_input,
     build_sequences,
-    format_df_lstm,
     tf_data,
 )
 from src.models.base import ModelBase
@@ -36,6 +36,7 @@ from src.visualization.models import model_parameters_to_string, model_result_to
 class LSTM(ModelBase[LSTMParameters]):
     def __init__(self, parameters: LSTMParameters | None = None) -> None:
         super().__init__(parameters or LSTMParameters())
+        self.formatter = LSTMFormatter()
         self.model: Model[Any, Any] | None = None
         self.history: Any = None
 
@@ -43,7 +44,7 @@ class LSTM(ModelBase[LSTMParameters]):
         print(model_parameters_to_string("LSTM", self.params))
 
     def train(self, train_df: DataFrame) -> None:
-        lstm_df = format_df_lstm(train_df)
+        lstm_df = self.formatter.format_df_lstm(train_df, train=True)
         n_documents = lstm_df["document_id_enc"].max() + 1
         n_topics = int(lstm_df["topic_id"].max()) + 1
         inputs = self._build_inputs()
@@ -137,7 +138,7 @@ class LSTM(ModelBase[LSTMParameters]):
         if self.model is None:
             raise ValueError("Model has not been trained yet.")
 
-        lstm_df = format_df_lstm(test_df)
+        lstm_df = self.formatter.format_df_lstm(test_df)
         sequences = build_sequences(lstm_df)
         X_test, y_test = tf_data(sequences, max_len=self.params.max_sequence_len)
 

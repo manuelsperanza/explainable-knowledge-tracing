@@ -7,26 +7,37 @@ from sklearn.preprocessing import LabelEncoder, MinMaxScaler
 from src.data.formatters.base import format_df_base
 
 
-def format_df_lstm(
-    df: DataFrame) -> DataFrame:
-    df = format_df_base(df)
+class LSTMFormatter:
+    def __init__(self) -> None:
+        self.encoders = LabelEncoder()
+        self.scaler_time = MinMaxScaler()
+        self.scaler_difficulty = MinMaxScaler()
 
-    df["difficulty"] = df["difficulty"].fillna(df["difficulty"].median())
-    df["response_time"] = df["response_time"].fillna(df["response_time"].median())
-    df["topic_id"] = df["topic_id"].fillna(df["topic_id"].median()).astype(int)
+    def format_df_lstm(self, df: DataFrame, *, train: bool=False) -> DataFrame:
+        df = format_df_base(df)
 
-    le_doc = LabelEncoder()
-    df["document_id_enc"] = le_doc.fit_transform(df["document_id"]) + 1
+        df["difficulty"] = df["difficulty"].fillna(df["difficulty"].median())
+        df["response_time"] = df["response_time"].fillna(df["response_time"].median())
+        df["topic_id"] = df["topic_id"].fillna(df["topic_id"].median()).astype(int)
 
-    df = df.sort_values(["user_id", "topic_name", "start_time"])
-    df = df.rename(columns={"topic_name": "skill_name"})
+        if train:
+            df["document_id_enc"] = self.encoders.fit_transform(df["document_id"]) + 1
+        else:
+            df["document_id_enc"] = self.encoders.transform(df["document_id"]) + 1
 
-    scaler = MinMaxScaler()
-    df["response_time_norm"] = scaler.fit_transform(df[["response_time"]])
-    df["difficulty_norm"] = scaler.fit_transform(df[["difficulty"]])
+        df = df.sort_values(["user_id", "topic_name", "start_time"])
+        df = df.rename(columns={"topic_name": "skill_name"})
 
-    return df[["user_id", "skill_name", "correct", "document_id_enc",
-               "topic_id", "difficulty_norm", "response_time_norm"]]
+        if train:
+            df["response_time_norm"] = self.scaler_time.fit_transform(df[["response_time"]])
+            df["difficulty_norm"] = self.scaler_difficulty.fit_transform(df[["difficulty"]])
+        else:
+            df["response_time_norm"] = self.scaler_time.transform(df[["response_time"]])
+            df["difficulty_norm"] = self.scaler_difficulty.transform(df[["difficulty"]])
+
+
+        return df[["user_id", "skill_name", "correct", "document_id_enc",
+                "topic_id", "difficulty_norm", "response_time_norm"]]
 
 def build_sequences(df: DataFrame, min_len: int = 2):
     sequences = []
@@ -57,7 +68,7 @@ def build_sequences(df: DataFrame, min_len: int = 2):
     return sequences
 
 def tf_data(sequences, max_len=100):
-    from tensorflow.keras.preprocessing.sequence import pad_sequences  # lazy import
+    from tensorflow.keras.preprocessing.sequence import pad_sequences  # noqa: PLC0415
     xs = [x for x, _ in sequences]
     ys = [y for _, y in sequences]
 
@@ -68,18 +79,22 @@ def tf_data(sequences, max_len=100):
         max_len = max(len(x) for x in xs)
 
     mask_value = -1.0
-    correct_padded = pad_sequences([[c for c, _, _, _, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
-    # Embedding inputs pad with index 0 (the mask_zero index). An out-of-bounds
-    # index like -1 is a stray GPU memory read that intermittently triggers
-    # CUDA_ERROR_ILLEGAL_ADDRESS; CPU tolerates it, so it only fails on GPU.
-    document_padded = pad_sequences([[d for _, d, _, _, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=0, dtype="int32")
-    topic_padded = pad_sequences([[t for _, _, t, _, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=0, dtype="int32")
-    difficulty_padded = pad_sequences([[d for _, _, _, d, _, _ in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
-    response_time_padded = pad_sequences([[r for _, _, _, _, r, _ in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
-    user_id_padded = pad_sequences([[u for _, _, _, _, _, u in x] for x in xs], maxlen=max_len, padding="post", value=mask_value, dtype="float32")
+    correct_padded = pad_sequences([[c for c, _, _, _, _, _ in x] for x in xs],
+                        maxlen=max_len, padding="post", value=mask_value, dtype="float32")
+    document_padded = pad_sequences([[d for _, d, _, _, _, _ in x] for x in xs],
+                        maxlen=max_len, padding="post", value=0, dtype="int32")
+    topic_padded = pad_sequences([[t for _, _, t, _, _, _ in x] for x in xs],
+                        maxlen=max_len, padding="post", value=0, dtype="int32")
+    difficulty_padded = pad_sequences([[d for _, _, _, d, _, _ in x] for x in xs],
+                        maxlen=max_len, padding="post", value=mask_value, dtype="float32")
+    response_time_padded = pad_sequences([[r for _, _, _, _, r, _ in x] for x in xs],
+                        maxlen=max_len, padding="post", value=mask_value, dtype="float32")
+    user_id_padded = pad_sequences([[u for _, _, _, _, _, u in x] for x in xs],
+                        maxlen=max_len, padding="post", value=mask_value, dtype="float32")
 
     # Pad targets (per-timestep predictions)
-    ys_padded = pad_sequences(ys, maxlen=max_len, padding="post", value=mask_value, dtype="float32")
+    ys_padded = pad_sequences(ys, maxlen=max_len, padding="post",
+                            value=mask_value, dtype="float32")
     ys_padded = np.expand_dims(ys_padded, -1)  # (B, T) -> (B, T, 1)
 
     correct_tensor = np.expand_dims(correct_padded, axis=-1)  # (B, T) -> (B, T, 1)
