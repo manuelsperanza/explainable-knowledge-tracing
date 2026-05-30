@@ -20,17 +20,17 @@ class BKTParameters(ModelParameters):
 
 class PFAParameters(ModelParameters):
     model_name: str = "PFA"
-    C: float = 0.0031934182756473764
+    C: float = 0.003499408105954633
     max_iter: int = 1000
     max_rows: int | None = None
-    solver: str = "saga"
+    solver: str = "newton-cholesky"
     threshold: float = 0.5
 
 class RPFAParameters(ModelParameters):
     model_name: str = "RPFA"
-    beta: float = 0.8874993162680964
-    C: float = 0.002303296356339051
-    ghost_rows_count: int = 2
+    beta: float = 0.8770099390941357
+    C: float = 0.002198804379832163
+    ghost_rows_count: int = 1
     max_iter: int = 5000
     max_rows: int | None = None
     solver: str = "liblinear"
@@ -51,6 +51,7 @@ class LSTMParameters(ModelParameters):
     max_sequence_len: int = 200
     n_layers: int = 1
     patience: int = 3
+    verbose: int = 2
     threshold: float = 0.5
 
 @dataclass
@@ -74,20 +75,20 @@ class LSTMInputs:
 
 class DKVMNParameters(ModelParameters):
     model_name: str = "DKVMN"
-    batch_size: int = 32
+    batch_size: int = 16
     diff_embed_dim: int = 5
     gamma: float = 0.667
     final_fc_dim: int = 50
     gpu: int = 0
-    lr: float = 0.01
+    lr: float = 0.09264094036510315
     max_iter: int = 100
-    memory_size: int = 20
-    momentum: float = 0.9
+    memory_size: int = 50
+    momentum: float = 0.9304112924531683
     n_difficulty: int = 3
     n_question: int = 4240
     n_topic: int = 74
     patience: int = 5
-    q_embed_dim: int = 50
+    q_embed_dim: int = 100
     qa_embed_dim: int = 200
     seqlen: int = 200
     step_size: int = 20

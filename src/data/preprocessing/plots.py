@@ -51,7 +51,7 @@ def visu_step2b(trans_clean: DataFrame) -> None:
     _fig, ax = plt.subplots(figsize=(6, 5))
     binary_counts = trans_clean["correct"].value_counts().sort_index()
     bars = ax.bar(["Incorrect (0)\n(WRONG + PARTIAL)", "Correct (1)"],
-                  binary_counts.values, color=["#e74c3c", "#2ecc71"])
+                  binary_counts.to_numpy(), color=["#e74c3c", "#2ecc71"])
     ax.set_title(
         "Binarized Evaluation Distribution\n(PARTIAL treated as Incorrect)",
         fontsize=13,

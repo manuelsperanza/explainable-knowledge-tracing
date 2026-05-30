@@ -1,5 +1,4 @@
 import numpy as np
-from matplotlib import pyplot as plt
 from pandas import DataFrame
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
@@ -7,6 +6,7 @@ from sklearn.metrics import accuracy_score, roc_auc_score
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from src.data.formatters import format_df_pfa
+from src.explainability.pfa_interptreter import PFAInterpreter
 from src.models.base import ModelBase
 from src.models.visualization import model_parameters_to_string, model_result_to_string
 from src.types import ModelResult, PFAParameters
@@ -78,75 +78,10 @@ class PFA(ModelBase[PFAParameters]):
         return result
 
 
+
     def interpretability(self) -> None:
         if self.model is None or self.encoder is None:
             raise RuntimeError("Call train() before interpretability().")
 
-        coef = self.model.coef_[0]
-
-        # Get the REAL transformed feature names
-        feature_names = self.encoder.get_feature_names_out()
-
-        # Map feature -> coefficient safely
-        coef_map = dict(zip(feature_names, coef, strict=True))
-
-        # Extract skill coefficients
-        skill_items = {
-            k.replace("cat__skill_id_", ""): v
-            for k, v in coef_map.items()
-            if "skill_id" in k
-        }
-
-        skill_names = np.array(list(skill_items.keys()))
-        beta = np.array(list(skill_items.values()))
-
-        # Numerical coefficients
-        gamma = float(coef_map["num__success_before"])
-        rho = float(coef_map["num__failures_before"])
-
-        _, axes = plt.subplots(1, 3, figsize=(18, 5))
-
-        # Sort skills by difficulty
-        order = np.argsort(beta)
-
-        top_k = min(10, len(beta))
-
-        hard_idx = order[:top_k]
-        easy_idx = order[-top_k:]
-
-        selected_idx = np.concatenate([hard_idx, easy_idx])
-
-        axes[0].barh(
-            skill_names[selected_idx],
-            beta[selected_idx],
-        )
-
-        axes[0].axvline(0, color="black", linewidth=0.8)
-        axes[0].set_title("β : Skill difficulty coefficients")
-        axes[0].set_xlabel("Coefficient")
-
-        # Success effect
-        axes[1].bar(["γ"], [gamma])
-        axes[1].axhline(0, color="black", linewidth=0.8)
-        axes[1].set_title("γ : Effect of previous successes")
-        axes[1].set_ylabel("Coefficient")
-
-        # Failure effect
-        axes[2].bar(
-            ["ρ"],
-            [rho],
-            color="#2ecc71" if rho >= 0 else "#e74c3c",
-        )
-
-        axes[2].axhline(0, color="black", linewidth=0.8)
-        axes[2].set_title("ρ : Effect of previous failures")
-        axes[2].set_ylabel("Coefficient")
-
-        plt.tight_layout()
-        plt.show()
-
-        print("\n=== PFA Interpretation Summary ===")
-        print(f"Easiest skill : {skill_names[np.argmax(beta)]} (β={beta.max():.3f})")
-        print(f"Hardest skill : {skill_names[np.argmin(beta)]} (β={beta.min():.3f})")
-        print(f"γ (successes) : {gamma:.4f}")
-        print(f"ρ (failures)  : {rho:.4f}")
+        interpreter = PFAInterpreter(self.model, self.encoder, self.params.model_name)
+        interpreter.interpret()

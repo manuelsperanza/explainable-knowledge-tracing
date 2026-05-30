@@ -1,5 +1,7 @@
+from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from pandas import DataFrame
 from sklearn.model_selection import train_test_split
@@ -117,6 +119,17 @@ class DKVMN(ModelBase[DKVMNParameters]):
               f"best valid AUC: {best_auc:.4f}")
 
 
+    def get_train_arrays(self) -> tuple[Any, Any, Any]:
+        return self._train_qa, self._train_t, self._train_d
+
+    def get_full_arrays(self) -> tuple[Any, Any, Any, Any]:
+        return (
+            np.concatenate([self._train_q,  self._valid_q],  axis=0),
+            np.concatenate([self._train_qa, self._valid_qa], axis=0),
+            np.concatenate([self._train_t,  self._valid_t],  axis=0),
+            np.concatenate([self._train_d,  self._valid_d],  axis=0),
+        )
+
     def evaluate(self, test_df:DataFrame) -> ModelResult:
         test_data = self.formatter.format_df_dkvmn(test_df)
 
@@ -135,3 +148,64 @@ class DKVMN(ModelBase[DKVMNParameters]):
 
         print(model_result_to_string(result))
         return result
+
+
+    def save(self, path: str | Path) -> None:
+        if self.model is None:
+            raise ValueError("Model has not been trained yet.")
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        checkpoint = {
+            "params":       self.params.model_dump(),
+            "formatter":    self.formatter,
+            "n_question":   self.n_question,
+            "n_topic":      self.n_topic,
+            "n_difficulty": self.n_difficulty,
+            "state_dict":   self.model.state_dict(),
+            # Cached splits are needed by the SHAP/DiCE explainers.
+            "splits": {
+                "train_q": self._train_q,   "valid_q": self._valid_q,
+                "train_qa": self._train_qa, "valid_qa": self._valid_qa,
+                "train_t": self._train_t,   "valid_t": self._valid_t,
+                "train_d": self._train_d,   "valid_d": self._valid_d,
+            },
+        }
+        torch.save(checkpoint, path)
+        print(f"DKVMN model saved to {path}")
+
+    @classmethod
+    def load(cls, path: str | Path) -> "DKVMN":
+        path = Path(path)
+        checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+
+        model = cls(DKVMNParameters(**checkpoint["params"]))
+        model.formatter    = checkpoint["formatter"]
+        model.n_question   = checkpoint["n_question"]
+        model.n_topic      = checkpoint["n_topic"]
+        model.n_difficulty = checkpoint["n_difficulty"]
+
+        model.model = DKVMNModel(  # type: ignore[no-untyped-call]
+            n_question=model.n_question,
+            seqlen=model.params.seqlen,
+            q_embed_dim=model.params.q_embed_dim,
+            qa_embed_dim=model.params.qa_embed_dim,
+            memory_size=model.params.memory_size,
+            n_topic=model.n_topic,
+            topic_embed_dim=model.params.topic_embed_dim,
+            n_difficulty=model.n_difficulty,
+            diff_embed_dim=model.params.diff_embed_dim,
+            final_fc_dim=model.params.final_fc_dim,
+        ).to(model.device)
+        model.model.load_state_dict(checkpoint["state_dict"])
+        model.model.eval()
+
+        s = checkpoint["splits"]
+        model._train_q,  model._valid_q  = s["train_q"],  s["valid_q"]
+        model._train_qa, model._valid_qa = s["train_qa"], s["valid_qa"]
+        model._train_t,  model._valid_t  = s["train_t"],  s["valid_t"]
+        model._train_d,  model._valid_d  = s["train_d"],  s["valid_d"]
+
+        print(f"DKVMN model loaded from {path}")
+        return model

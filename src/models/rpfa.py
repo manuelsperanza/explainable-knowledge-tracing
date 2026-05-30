@@ -6,6 +6,7 @@ from sklearn.metrics import accuracy_score, roc_auc_score
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from src.data.formatters import format_df_rpfa
+from src.explainability.pfa_interptreter import PFAInterpreter
 from src.models.base import ModelBase
 from src.models.visualization import model_parameters_to_string, model_result_to_string
 from src.types import ModelResult, RPFAParameters
@@ -110,3 +111,10 @@ class RPFA(ModelBase[RPFAParameters]):
         )
         print(model_result_to_string(result))
         return result
+
+    def interpretability(self) -> None:
+        if self.model is None or self.encoder is None:
+            raise RuntimeError("Call train() before interpretability().")
+
+        interpreter = PFAInterpreter(self.model, self.encoder, self.params.model_name)
+        interpreter.interpret()

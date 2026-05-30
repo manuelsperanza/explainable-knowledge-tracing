@@ -4,7 +4,6 @@ import pandas as pd
 import sklearn.metrics._classification as _skl_clf
 from matplotlib import pyplot as plt
 from pandas import DataFrame
-from pyBKT.models import Model
 from sklearn.metrics import accuracy_score
 
 from src.data.formatters import format_df_bkt
@@ -21,11 +20,13 @@ def _safe_log_loss_internal(transformed_labels, y_pred, *args, **kwargs): # type
 
 _skl_clf._log_loss = _safe_log_loss_internal # noqa: SLF001
 
+from pyBKT.models import Model  # noqa: E402
+
 
 class BKT(ModelBase[BKTParameters]):
     def __init__(self, parameters: BKTParameters | None = None) -> None:
         super().__init__(parameters or BKTParameters())
-        self.model = Model(random_state=self.params.random_state)
+        self.model = Model(seed=self.params.random_state)
         self.metrics: dict[str, float] = {}
 
     def train(self, train_df: DataFrame) -> None:

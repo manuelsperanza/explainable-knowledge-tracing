@@ -1,3 +1,5 @@
+import pickle
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -17,7 +19,7 @@ from tensorflow.keras.layers import (
     Masking,
     TimeDistributed,
 )
-from tensorflow.keras.models import Model
+from tensorflow.keras.models import Model, load_model
 from tensorflow.keras.optimizers import Adam
 from tensorflow.keras.regularizers import L2
 
@@ -39,6 +41,10 @@ class LSTM(ModelBase[LSTMParameters]):
         self.formatter = LSTMFormatter()
         self.model: Model[Any, Any] | None = None
         self.history: Any = None
+
+    @property
+    def sequence_len(self) -> int:
+        return self.params.max_sequence_len
 
     def print_parameters(self) -> None:
         print(model_parameters_to_string("LSTM", self.params))
@@ -74,7 +80,7 @@ class LSTM(ModelBase[LSTMParameters]):
         )
         self.model.compile(
             optimizer=Adam(learning_rate=self.params.learning_rate),
-            loss=custom_binary_crossentropy,
+            loss=custom_binary_crossentropy,  # type: ignore[arg-type]
             metrics=[CustomAUC()],
         )
         sequences = build_sequences(lstm_df)
@@ -86,17 +92,18 @@ class LSTM(ModelBase[LSTMParameters]):
         self.X_val, self.y_val = tf_data(val_sequences,
                                         max_len=self.params.max_sequence_len)
 
-        early_stop = EarlyStopping(patience=3, restore_best_weights=True,
+        early_stop = EarlyStopping(patience=self.params.patience,
+                                    restore_best_weights=True,
                                     monitor="val_auc", mode="max")
 
         self.history = self.model.fit(
-            self.X_train,
+            self.X_train,  # type: ignore[arg-type]
             self.y_train,
-            epochs=100,
-            batch_size=64,
-            validation_data=(self.X_val, self.y_val),
+            epochs=self.params.max_iter,
+            batch_size=self.params.batch_size,
+            validation_data=(self.X_val, self.y_val),  # type: ignore[arg-type]
             callbacks=[early_stop],
-            verbose=0,
+            verbose=self.params.verbose,  # type: ignore[arg-type]
         )
 
     def _build_inputs(self) -> LSTMInputs:
@@ -125,7 +132,7 @@ class LSTM(ModelBase[LSTMParameters]):
 
     def _stack_features(self, inputs: LSTMInputs, doc_emb: Tensor,
                         topic_emb: Tensor) -> Tensor:
-        return Concatenate()([
+        stacked: Tensor = Concatenate()([
             doc_emb,
             topic_emb,
             inputs.correct_input,
@@ -133,6 +140,7 @@ class LSTM(ModelBase[LSTMParameters]):
             inputs.response_time_input,
             inputs.user_id_input,
         ])
+        return stacked
 
     def evaluate(self, test_df: DataFrame) -> ModelResult:
         if self.model is None:
@@ -142,7 +150,7 @@ class LSTM(ModelBase[LSTMParameters]):
         sequences = build_sequences(lstm_df)
         X_test, y_test = tf_data(sequences, max_len=self.params.max_sequence_len)
 
-        y_pred_proba = self.model.predict(X_test, verbose=0)
+        y_pred_proba = self.model.predict(X_test, verbose=0)  # type: ignore[arg-type]
         y_pred = (y_pred_proba >= self.params.threshold).astype(int)
 
         y_test_flat = y_test.reshape(-1)
@@ -165,3 +173,47 @@ class LSTM(ModelBase[LSTMParameters]):
 
     def get_train_data(self)-> tuple[dict[str, np.ndarray], np.ndarray]:
         return self.X_train, self.y_train
+
+    def save(self, path: str | Path) -> None:
+        if self.model is None:
+            raise ValueError("Model has not been trained yet.")
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.model.save(path)
+
+        meta_path = Path(f"{path}.meta.pkl")
+        with meta_path.open("wb") as f:
+            pickle.dump({
+                "params":    self.params.model_dump(),
+                "formatter": self.formatter,
+                # Cached training tensors are needed by the SHAP/DiCE explainers.
+                "X_train":   getattr(self, "X_train", None),
+                "y_train":   getattr(self, "y_train", None),
+            }, f)
+        print(f"LSTM model saved to {path} (+ {meta_path.name})")
+
+    @classmethod
+    def load(cls, path: str | Path) -> "LSTM":
+        path = Path(path)
+        with Path(f"{path}.meta.pkl").open("rb") as f:
+            meta = pickle.load(f)
+
+        model = cls(LSTMParameters(**meta["params"]))
+        model.formatter = meta["formatter"]
+        if meta["X_train"] is not None:
+            model.X_train = meta["X_train"]
+            model.y_train = meta["y_train"]
+
+        # compile=False: only inference is needed, so skip the custom loss/metric
+        # wiring. The custom layer/metric must still be resolvable on load.
+        model.model = load_model(
+            path,
+            custom_objects={
+                "custom_binary_crossentropy": custom_binary_crossentropy,
+                "CustomAUC": CustomAUC,
+            },
+            compile=False,
+        )
+        print(f"LSTM model loaded from {path}")
+        return model

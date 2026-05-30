@@ -61,19 +61,20 @@ SearchSpace = dict[str, ParamDist]
 # untried regions/choices around it. DKVMN is unchanged (not yet optimized).
 DEFAULT_SEARCH_SPACES: dict[str, SearchSpace] = {
     "PFA": {
-        # best C ~3e-3 sat at the low end -> search lower, drop the high region.
-        "C": FloatDist(1e-5, 1e-1, log=True),
-        # best saga -> keep it, swap the losers for untried solvers.
-        "solver": CategoricalDist(["saga", "sag", "newton-cholesky"]),
+        # best C ~3.5e-3 landed mid-range -> tighten around it for finer search.
+        "C": FloatDist(1e-4, 1e-2, log=True),
+        # best newton-cholesky -> keep it, swap the losers for untried solvers.
+        "solver": CategoricalDist(["newton-cholesky", "lbfgs", "newton-cg"]),
     },
     "RPFA": {
-        # best beta ~0.89 sat at the high end -> refine the high region.
-        "beta": FloatDist(0.7, 0.99),
-        "C": FloatDist(1e-5, 1e-1, log=True),
-        # explore many more ghost answers (best so far was 2).
-        "ghost_rows_count": IntDist(1, 20),
+        # best beta ~0.877 landed mid-high -> refine around it.
+        "beta": FloatDist(0.8, 0.95),
+        # best C ~2.2e-3 -> tighten around it for finer search.
+        "C": FloatDist(1e-4, 1e-2, log=True),
+        # best ghost_rows_count 1 sat at the low end -> focus on the low region.
+        "ghost_rows_count": IntDist(1, 5),
         # best liblinear -> keep it, swap the losers for untried solvers.
-        "solver": CategoricalDist(["liblinear", "sag", "newton-cholesky"]),
+        "solver": CategoricalDist(["liblinear", "lbfgs", "newton-cg"]),
     },
     "LSTM": {
         # best lr ~2e-4 sat at the low end -> search lower.

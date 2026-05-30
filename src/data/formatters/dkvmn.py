@@ -100,7 +100,7 @@ class DKVMNFormatter:
                 clipped = df.loc[valid_diff, "difficulty"].clip(
                     self.diff_edges[0], self.diff_edges[-1],
                 )
-                buckets = pd.cut(
+                buckets = pd.cut(  # type: ignore[call-overload]
                     clipped, bins=self.diff_edges, labels=False, include_lowest=True,
                 )
                 df.loc[valid_diff, "diff_bucket"] = buckets.astype(int) + 1

@@ -47,7 +47,9 @@ class LSTMFormatter:
         return df[["user_id", "skill_name", "correct", "document_id_enc",
                 "topic_id", "difficulty_norm", "response_time_norm"]]
 
-def build_sequences(df: DataFrame, min_len: int = 2):
+def build_sequences(
+    df: DataFrame, min_len: int = 2,
+) -> list[tuple[list[tuple[float, ...]], list[float]]]:
     sequences = []
     grouped = df.groupby(["user_id", "skill_name"])
 
@@ -75,7 +77,10 @@ def build_sequences(df: DataFrame, min_len: int = 2):
 
     return sequences
 
-def tf_data(sequences, max_len=100):
+def tf_data(
+    sequences: list[tuple[list[tuple[float, ...]], list[float]]],
+    max_len: int | None = 100,
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
     from tensorflow.keras.preprocessing.sequence import pad_sequences  # noqa: PLC0415
     xs = [x for x, _ in sequences]
     ys = [y for _, y in sequences]
@@ -122,7 +127,7 @@ def tf_data(sequences, max_len=100):
     return xs_dict, ys_padded
 
 
-def build_input(max_len: int, dtype: str, name: str) -> Any:
+def build_input(max_len: int, dtype: str, name: str) -> Any:  # noqa: ANN401
     from tensorflow.keras.layers import Input  # noqa: PLC0415
     if dtype == "float32":
         return Input(shape=(max_len, 1), dtype=dtype, name=name)
