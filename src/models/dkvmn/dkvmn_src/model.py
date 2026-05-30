@@ -1,11 +1,11 @@
 import torch
-import torch.nn as nn
-from .memory import DKVMN   # unchanged
+from torch import nn
+
+from .memory import DKVMN  # unchanged
 
 
 class DKVMNModel(nn.Module):
-    """
-    DKVMN enriched with topic_id and difficulty features.
+    """DKVMN enriched with topic_id and difficulty features.
 
     Key stream  (attention / addressing):
         q_embed  (q_embed_dim)
@@ -58,8 +58,7 @@ class DKVMNModel(nn.Module):
         self.final_fc = nn.Linear(final_fc_dim, 1)
 
     def forward(self, q_data, qa_data, topic_data, diff_data):
-        """
-        All inputs : (batch_size, seqlen)  int tensors
+        """All inputs : (batch_size, seqlen)  int tensors
         Returns    : (batch_size, seqlen)  float predictions in (0,1)
         """
         batch_size, seqlen = q_data.shape

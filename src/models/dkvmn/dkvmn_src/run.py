@@ -1,7 +1,7 @@
 import numpy as np
 import torch
-import torch.nn as nn
-from sklearn.metrics import roc_auc_score, accuracy_score
+from sklearn.metrics import accuracy_score, roc_auc_score
+from torch import nn
 
 
 def binary_entropy(target, pred):
@@ -13,8 +13,7 @@ def binary_entropy(target, pred):
 
 def run_epoch(model, q_arr, qa_arr, t_arr, d_arr,
               optimizer, batch_size, device, is_train):
-    """
-    q_arr / qa_arr / t_arr / d_arr : (N, seqlen) numpy int arrays
+    """q_arr / qa_arr / t_arr / d_arr : (N, seqlen) numpy int arrays
     Returns (loss, accuracy, auc)
     """
     model.train(is_train)

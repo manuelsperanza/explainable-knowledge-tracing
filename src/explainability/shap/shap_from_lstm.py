@@ -1,26 +1,37 @@
-from matplotlib import pyplot as plt
+import warnings
+from typing import Any, ClassVar
+
 import numpy as np
+import shap
 import tensorflow as tf
+from tensorflow.keras.layers import Concatenate, Dropout, Input, Lambda, Masking, Reshape
 from tensorflow.keras.models import Model
-from tensorflow.keras.layers import Input, Concatenate, Masking, Reshape, Lambda, Dropout
+
+from src.data.formatters.shap.lstm import embed, make_inputs
 from src.explainability.shap.core import SHAP
-from src.models.lstm import LSTM_Model
+from src.models.lstm.core import LSTM
 
 MASK_VALUE = -1.0
+_EMB_NDIM = 3   # embedding SHAP arrays are 3-D: (B, T, emb_dim)
 
 # Human-readable names for each SHAP input slot.
-_INPUT_KEYS = ['correct', 'doc_emb', 'topic_emb', 'difficulty', 'response_time', 'user_id']
+_INPUT_KEYS = ["correct", "doc_emb", "topic_emb", "difficulty",
+               "response_time", "user_id"]
 
 
 class SHAPFromLstm(SHAP):
-    def __init__(self, model: LSTM_Model, quick: bool = False):
+    def __init__(self, model: LSTM, *, quick: bool = False) -> None:
         self.X_train, self.y_train = model.get_train_data()
         seq_len    = model.sequence_len
         self._quick = quick
 
+        keras_model = model.model
+        if keras_model is None:
+            raise ValueError("Model has not been trained yet.")
+
         emb_layers = [
-            l for l in model.model.layers
-            if isinstance(l, tf.keras.layers.Embedding)
+            layer for layer in keras_model.layers
+            if isinstance(layer, tf.keras.layers.Embedding)
         ]
         doc_w   = emb_layers[0].get_weights()[0]   # (n_docs+1,  emb_dim)
         topic_w = emb_layers[1].get_weights()[0]   # (n_topics+1, emb_dim)
@@ -32,21 +43,27 @@ class SHAPFromLstm(SHAP):
         self._seq_len = seq_len
 
         lstm_layers = [
-            l for l in model.model.layers
-            if isinstance(l, tf.keras.layers.LSTM)
+            layer for layer in keras_model.layers
+            if isinstance(layer, tf.keras.layers.LSTM)
         ]
         td_dense_layers = [
-            l for l in model.model.layers
-            if isinstance(l, tf.keras.layers.TimeDistributed)
+            layer for layer in keras_model.layers
+            if isinstance(layer, tf.keras.layers.TimeDistributed)
         ]
-        dropout_rate = model.params['dropout_dense']
+        dropout_rate = model.params.dropout_dense
 
-        correct_in   = Input(shape=(seq_len,),         dtype='float32', name='shap_correct')
-        doc_emb_in   = Input(shape=(seq_len, emb_dim), dtype='float32', name='shap_doc_emb')
-        topic_emb_in = Input(shape=(seq_len, emb_dim), dtype='float32', name='shap_topic_emb')
-        diff_in      = Input(shape=(seq_len,),         dtype='float32', name='shap_difficulty')
-        rt_in        = Input(shape=(seq_len,),         dtype='float32', name='shap_rt')
-        uid_in       = Input(shape=(seq_len,),         dtype='float32', name='shap_uid')
+        correct_in   = Input(shape=(seq_len,),         dtype="float32",
+                              name="shap_correct")
+        doc_emb_in   = Input(shape=(seq_len, emb_dim), dtype="float32",
+                              name="shap_doc_emb")
+        topic_emb_in = Input(shape=(seq_len, emb_dim), dtype="float32",
+                              name="shap_topic_emb")
+        diff_in      = Input(shape=(seq_len,),         dtype="float32",
+                              name="shap_difficulty")
+        rt_in        = Input(shape=(seq_len,),         dtype="float32",
+                              name="shap_rt")
+        uid_in       = Input(shape=(seq_len,),         dtype="float32",
+                              name="shap_uid")
 
         x = Concatenate()([
             doc_emb_in,
@@ -58,53 +75,48 @@ class SHAPFromLstm(SHAP):
         ])
         x = Masking(mask_value=MASK_VALUE)(x)
 
-        # Reuse trained LSTM weights
         x = lstm_layers[0](x)
         x = Dropout(dropout_rate)(x)
         if len(lstm_layers) > 1:
             x = lstm_layers[1](x)
             x = Dropout(dropout_rate)(x)
 
-        # Reuse trained Dense weights
         x = td_dense_layers[0](x)
         x = Dropout(dropout_rate)(x)
         x = td_dense_layers[1](x)
 
-        # Lambda layer so model.layers[-1].output is 1-D (SHAP requirement)
-        out = Lambda(lambda z: z[:, -1, 0], name='last_timestep')(x)
+        # The Lambda takes only the last timestep, so the mask is intentionally
+        # dropped here — silence keras' "does not support masking" warning.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = Lambda(lambda z: z[:, -1, 0], name="last_timestep")(x)
 
-        shap_model = Model(
+        shap_model: Model[Any, Any] = Model(
             inputs=[correct_in, doc_emb_in, topic_emb_in, diff_in, rt_in, uid_in],
-            outputs=out
+            outputs=out,
         )
 
         n_bg = 10 if quick else 50
         background = self._make_inputs(slice(None, n_bg))
         super().__init__(shap_model, background)
 
-    def _embed(self, ids, table):
-        safe = np.clip(ids.astype(np.int64), 0, table.shape[0] - 1)
-        return table[safe].astype(np.float32)
+    def _embed(self, ids: np.ndarray, table: np.ndarray) -> np.ndarray:
+        return embed(ids, table)
 
-    def _make_inputs(self, sl):
-        X = self.X_train
-        return [
-            X['correct'][sl].astype(np.float32),
-            self._embed(X['document_id'][sl], self._doc_w),
-            self._embed(X['topic_id'][sl],    self._topic_w),
-            X['difficulty'][sl].astype(np.float32),
-            X['response_time'][sl].astype(np.float32),
-            X['user_id'][sl].astype(np.float32),
-        ]
+    def _make_inputs(self, sl: slice) -> list[np.ndarray]:
+        return make_inputs(self.X_train, self._doc_w, self._topic_w, sl)
 
-    def explain(self):
+    def explain(self) -> list[np.ndarray]:  # type: ignore[override]
         n_explain = 3   if self._quick else 10
         nsamples  = 50  if self._quick else 200
 
         samples = self._make_inputs(slice(None, n_explain))
         mask    = samples[0] != MASK_VALUE   # (n_explain, seq_len) bool
 
-        shap_values = super().explain(samples, nsamples=nsamples)
+        # Silence noisy third-party notices (keras mask / tqdm IProgress).
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            shap_values = super().explain(samples, nsamples=nsamples)
 
         # SHAP quirk: for multi-input Keras models it always stacks output
         # classes along a trailing axis → shape (..., n_outputs).
@@ -115,17 +127,19 @@ class SHAPFromLstm(SHAP):
         shap_values[0] *= mask               # zero padded timesteps on 'correct'
         return shap_values
 
-    _CONT = {0: 'correct', 3: 'difficulty', 4: 'response_time', 5: 'user_id'}
+    _CONT: ClassVar[dict[int, str]] = {
+        0: "correct", 3: "difficulty", 4: "response_time", 5: "user_id",
+    }
 
     @staticmethod
-    def _valid_range(sv_correct):
+    def _valid_range(sv_correct: np.ndarray) -> tuple[int, int]:
         col_used = (sv_correct != 0).any(axis=0)
         idx = np.where(col_used)[0]
         if len(idx) == 0:
             return 0, sv_correct.shape[1]
         return int(idx[0]), int(idx[-1]) + 1
 
-    def summarize(self, shap_values):
+    def summarize(self, shap_values: list[np.ndarray]) -> None:
         sv_correct = shap_values[0]          # (n_students, seq_len)
         n_students = sv_correct.shape[0]
         first_t, last_t = self._valid_range(sv_correct)
@@ -190,29 +204,32 @@ class SHAPFromLstm(SHAP):
 
         print("=" * 65 + "\n")
 
-    def visualize(self, shap_values, input_idx: int = 0, zoom: bool = True):
-        key = _INPUT_KEYS[input_idx] if input_idx < len(_INPUT_KEYS) else str(input_idx)
-        sv  = shap_values[input_idx].copy()
+    @staticmethod
+    def _aggregate(shap_values: list[np.ndarray]) -> np.ndarray:
+        # Collapse each input over time to one scalar per feature → (n_students, 6)
+        agg = []
+        for sv in shap_values:
+            if sv.ndim == _EMB_NDIM:   # embedding: (B, T, emb_dim) → (B,)
+                agg.append(np.abs(sv).mean(axis=(1, 2)))
+            else:                      # scalar: (B, T) → (B,)
+                agg.append(np.abs(sv).mean(axis=1))
+        return np.stack(agg, axis=1)
 
-        if sv.ndim == 3:              # embedding: (B, T, emb_dim) → (B, T)
-            sv = np.abs(sv).mean(axis=-1)
+    def visualize(self, shap_values: list[np.ndarray], n_students: int = 3) -> None:
+        agg = self._aggregate(shap_values)
+        n = min(n_students, agg.shape[0])
 
-        first_t, last_t = self._valid_range(shap_values[0])
-        if zoom:
-            sv = sv[:, first_t:last_t]
-            x_label = f'Timestep  (shown: {first_t}–{last_t - 1})'
-        else:
-            x_label = 'Timestep  (0–199)'
+        # Silence shap's NumPy global-RNG FutureWarning.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for i in range(n):
+                explanation = shap.Explanation(
+                    values=agg[i],
+                    base_values=0.0,
+                    feature_names=_INPUT_KEYS,
+                )
+                print(f"Student {i + 1}")
+                shap.plots.waterfall(explanation)
 
-        abs_max = np.abs(sv).max() or 1.0
-        fig, ax = plt.subplots(figsize=(12, max(3, sv.shape[0] * 0.6)))
-        im = ax.imshow(sv, aspect='auto', cmap='RdBu_r',
-                       vmin=-abs_max, vmax=abs_max)
-        plt.colorbar(im, ax=ax, label='SHAP value  (red=↑ correct, blue=↓ correct)')
-        ax.set_xlabel(x_label)
-        ax.set_ylabel('Student')
-        ax.set_yticks(range(sv.shape[0]))
-        ax.set_yticklabels([f'S{i+1}' for i in range(sv.shape[0])])
-        ax.set_title(f'SHAP values — feature: {key}')
-        plt.tight_layout()
-        plt.show()
+            # Global summary across the analysed students
+            shap.summary_plot(agg, feature_names=_INPUT_KEYS, plot_type="bar")

@@ -1,6 +1,6 @@
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 
 class DKVMNHeadGroup(nn.Module):
@@ -15,8 +15,7 @@ class DKVMNHeadGroup(nn.Module):
             self.add_linear = nn.Linear(memory_state_dim, memory_state_dim)
 
     def addressing(self, control_input, memory_key):
-        """
-        control_input : (batch_size, key_dim)
+        """control_input : (batch_size, key_dim)
         memory_key    : (memory_size, key_dim)
         returns       : (batch_size, memory_size)
         """
@@ -25,8 +24,7 @@ class DKVMNHeadGroup(nn.Module):
         return F.softmax(sim, dim=-1)
 
     def read(self, memory_value, read_weight):
-        """
-        memory_value : (batch_size, memory_size, value_dim)
+        """memory_value : (batch_size, memory_size, value_dim)
         read_weight  : (batch_size, memory_size)
         returns      : (batch_size, value_dim)
         """
@@ -36,8 +34,7 @@ class DKVMNHeadGroup(nn.Module):
         return content
 
     def write(self, memory_value, control_input, write_weight):
-        """
-        memory_value  : (batch_size, memory_size, value_dim)
+        """memory_value  : (batch_size, memory_size, value_dim)
         control_input : (batch_size, value_dim)
         write_weight  : (batch_size, memory_size)
         returns       : (batch_size, memory_size, value_dim)
