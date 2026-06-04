@@ -124,8 +124,6 @@ class DiCEFromDkvmn(DiCE):
 
         last_valid_t = int(nonzero_t[-1])
         min_t        = max(0, last_valid_t - last_n_steps + 1)
-        print(f"  Sequence length: {len(nonzero_t)} steps | "
-              f"varying timesteps {min_t}–{last_valid_t}")
 
         features_to_vary = [
             c for c in query_df.columns

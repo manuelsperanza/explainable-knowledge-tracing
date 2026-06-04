@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import contextlib
+import io
+import warnings
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import dice_ml
@@ -38,16 +41,21 @@ class DiCE:
                   permitted_range: dict[str, list[float]],
                   **kwargs: object) -> CounterfactualExplanations | None:
         # Returns None instead of raising when DiCE finds no counterfactuals.
+        # Silence DiCE's tqdm progress bar (stderr) and pandas' fragmentation
+        # PerformanceWarning; DiCE's stdout "No Counterfactuals found" message
+        # is kept.
         try:
-            result: CounterfactualExplanations = self.exp.generate_counterfactuals(
-                query_df,
-                total_CFs=3,
-                desired_class="opposite",
-                features_to_vary=features_to_vary,
-                permitted_range=permitted_range,
-                posthoc_sparsity_param=None,
-                **kwargs,
-            )
+            with warnings.catch_warnings(), contextlib.redirect_stderr(io.StringIO()):
+                warnings.simplefilter("ignore")
+                result: CounterfactualExplanations = self.exp.generate_counterfactuals(
+                    query_df,
+                    total_CFs=3,
+                    desired_class="opposite",
+                    features_to_vary=features_to_vary,
+                    permitted_range=permitted_range,
+                    posthoc_sparsity_param=None,
+                    **kwargs,
+                )
         except UserConfigValidationException:
             return None
         return result
