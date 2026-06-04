@@ -57,16 +57,18 @@ class SHAP:
         print("  SHAP = 0 → no influence (or padded / masked timestep)\n")
 
         print("─" * 65)
-        print("FEATURE IMPORTANCE  (mean |SHAP| across students & timesteps)")
+        print("FEATURE IMPORTANCE  (mean |SHAP| over each student's valid steps)")
         print("─" * 65)
+        # Reuse _aggregate so values match the plot: each feature is normalised
+        # by each student's own valid length (padded steps excluded per student),
+        # rather than diluted by the fixed [first_t:last_t] window.
+        agg = self._aggregate(shap_values)          # (n_students, n_features)
         imps = {
-            name: float(np.abs(shap_values[idx][:, first_t:last_t]).mean())
+            name: float(agg[:, idx].mean())
             for idx, name in self._CONT.items()
         }
-        max_imp = max(imps.values()) or 1.0
         for name, imp in sorted(imps.items(), key=lambda x: -x[1]):
-            bar = "█" * max(1, round(imp / max_imp * 30))
-            print(f"  {name:<20} {imp:.5f}  {bar}")
+            print(f"  {name:<20} {imp:.5f}")
 
         print("\n" + "─" * 65)
         print(f"TEMPORAL IMPORTANCE  ({primary!r} feature, split into thirds)")
@@ -80,14 +82,9 @@ class SHAP:
             ("Middle ", first_t + third,     first_t + 2 * third),
             ("Recent ", first_t + 2 * third, last_t),
         ]
-        bucket_imps = [
-            (label, float(np.abs(sv_primary[:, a:b]).mean()))
-            for label, a, b in buckets
-        ]
-        max_b = max(v for _, v in bucket_imps) or 1.0
-        for label, val in bucket_imps:
-            bar = "█" * max(1, round(val / max_b * 30))
-            print(f"  {label}  {val:.5f}  {bar}")
+        for label, a, b in buckets:
+            val = float(np.abs(sv_primary[:, a:b]).mean())
+            print(f"  {label}  {val:.5f}")
 
         print("\n" + "─" * 65)
         print(f"TOP INFLUENCE PER STUDENT  (feature: {primary!r})")
@@ -106,18 +103,18 @@ class SHAP:
         print("=" * 65 + "\n")
 
     def visualize(self, shap_values: list[np.ndarray], n_students: int = 3) -> None:
-        # Reorder students by importance, then keep only the top `n_students`.
-        shap_values = self.rank_by_shap_value(shap_values)
-        n = min(n_students, shap_values[0].shape[0])
-        top = [sv[:n] for sv in shap_values]
-        agg = self._aggregate(top)
+        # Per-student waterfalls: the top `n_students` most influential students.
+        ranked = self.rank_by_shap_value(shap_values)
+        n = min(n_students, ranked[0].shape[0])
+        top_agg = self._aggregate([sv[:n] for sv in ranked])
+        # Global summary bar: averaged over ALL students.
+        all_agg = self._aggregate(shap_values)
 
         # Silence shap's NumPy global-RNG FutureWarning.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            self.plot_waterfalls(agg, n)
-            # Global summary across the top students
-            shap.summary_plot(agg, feature_names=self._INPUT_KEYS, plot_type="bar")
+            self.plot_waterfalls(top_agg, n)
+            shap.summary_plot(all_agg, feature_names=self._INPUT_KEYS, plot_type="bar")
 
     def plot_waterfalls(self, agg: np.ndarray, n: int) -> None:
         for i in range(n):
