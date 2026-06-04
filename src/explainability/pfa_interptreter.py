@@ -23,7 +23,7 @@ def _load_topic_names(csv_path: str | Path) -> dict[int, str]:
     with open(csv_path, encoding="utf-8") as f:
         for row in csv.DictReader(f):
             try:
-                tid = int(float(row["topic_id"]))
+                tid = int(float(row.get("topic_id") or row["id"]))
                 name = row["name"].strip() or row["german_name"].strip()
                 if name:
                     mapping[tid] = name
@@ -84,9 +84,6 @@ class PFAInterpreter:
 
     def interpret(self) -> None:
         """Main entry point for model interpretation."""
-        print(f"CSV path: {_TOPICS_CSV}")
-        print(f"CSV exists: {_TOPICS_CSV.exists()}")
-        print(f"TOPIC_NAMES loaded: {len(TOPIC_NAMES)} entries")
         self._extract_coefficients()
         self._detect_model_type()
 

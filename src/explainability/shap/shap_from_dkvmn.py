@@ -1,4 +1,3 @@
-import warnings
 from collections.abc import Callable
 from typing import ClassVar
 
@@ -11,13 +10,17 @@ from src.data.formatters.shap.dkvmn import (
     last_real_t,
     make_window_flat,
 )
+from src.explainability.shap.core import SHAP
 from src.models.dkvmn.core import DKVMN
 
-_INPUT_KEYS = ["qa", "topic", "difficulty"]
 _EMB_NDIM = 3   # embedding SHAP arrays would be 3-D: (B, T, emb_dim)
 
 
-class SHAPFromDkvmn:
+class SHAPFromDkvmn(SHAP):
+    _INPUT_KEYS: ClassVar[list[str]] = ["qa", "topic", "difficulty"]
+    _CONT: ClassVar[dict[int, str]] = {0: "qa", 1: "topic", 2: "difficulty"}
+    _MODEL_LABEL: ClassVar[str] = "DKVMN"
+
     def __init__(self, model: DKVMN, *, quick: bool = False,
                  last_n_steps: int = 10) -> None:
         self._model_obj    = model
@@ -142,81 +145,6 @@ class SHAPFromDkvmn:
 
         return [sv_qa, sv_t, sv_d]
 
-    _CONT: ClassVar[dict[int, str]] = {0: "qa", 1: "topic", 2: "difficulty"}
-
-    @staticmethod
-    def _valid_range(sv_qa: np.ndarray) -> tuple[int, int]:
-        col_used = (sv_qa != 0).any(axis=0)
-        idx = np.where(col_used)[0]
-        if len(idx) == 0:
-            return 0, sv_qa.shape[1]
-        return int(idx[0]), int(idx[-1]) + 1
-
-    def summarize(self, shap_values:list[np.ndarray]) -> None:
-        sv_qa = shap_values[0]
-        n_students = sv_qa.shape[0]
-        first_t, last_t = self._valid_range(sv_qa)
-        span = last_t - first_t
-
-        print("=" * 65)
-        print("SHAP EXPLANATION — DKVMN Knowledge Tracing")
-        print("=" * 65)
-        print(f"\nStudents analysed : {n_students}")
-        print(f"Active timesteps  : {first_t} – {last_t - 1}  ({span} steps)\n")
-        print("Reading the values:")
-        print("  SHAP > 0 → feature at that step INCREASED P(next correct)")
-        print("  SHAP < 0 → feature at that step DECREASED P(next correct)")
-        print("  SHAP = 0 → no influence (or padded / masked timestep)\n")
-
-        print("─" * 65)
-        print("FEATURE IMPORTANCE  (mean |SHAP| across students & timesteps)")
-        print("─" * 65)
-        imps = {
-            name: float(np.abs(shap_values[idx][:, first_t:last_t]).mean())
-            for idx, name in self._CONT.items()
-        }
-        max_imp = max(imps.values()) or 1.0
-        for name, imp in sorted(imps.items(), key=lambda x: -x[1]):
-            bar = "█" * max(1, round(imp / max_imp * 30))
-            print(f"  {name:<20} {imp:.5f}  {bar}")
-
-        print("\n" + "─" * 65)
-        print("TEMPORAL IMPORTANCE  ('qa' feature, split into thirds)")
-        print("─" * 65)
-        avg_len = float((sv_qa != 0).sum(axis=1).mean())
-        print(f"  Average non-padded length: {avg_len:.0f} steps")
-
-        third = max(1, span // 3)
-        buckets = [
-            ("Early  ", first_t,            first_t + third),
-            ("Middle ", first_t + third,     first_t + 2 * third),
-            ("Recent ", first_t + 2 * third, last_t),
-        ]
-        bucket_imps = [
-            (label, float(np.abs(sv_qa[:, a:b]).mean()))
-            for label, a, b in buckets
-        ]
-        max_b = max(v for _, v in bucket_imps) or 1.0
-        for label, val in bucket_imps:
-            bar = "█" * max(1, round(val / max_b * 30))
-            print(f"  {label}  {val:.5f}  {bar}")
-
-        print("\n" + "─" * 65)
-        print("TOP INFLUENCE PER STUDENT  (feature: 'qa')")
-        print("─" * 65)
-        for s in range(n_students):
-            row = sv_qa[s, first_t:last_t]
-            if row.size == 0 or np.abs(row).max() == 0:
-                print(f"  Student {s+1:2d}: no signal (fully padded?)")
-                continue
-            rel_idx = int(np.argmax(np.abs(row)))
-            abs_idx = first_t + rel_idx
-            val = float(row[rel_idx])
-            arrow = "↑ pushed HIGHER" if val > 0 else "↓ pushed LOWER "
-            print(f"  Student {s+1:2d}: step {abs_idx:3d}  SHAP={val:+.4f}  {arrow}")
-
-        print("=" * 65 + "\n")
-
     @staticmethod
     def _aggregate(shap_values: list[np.ndarray]) -> np.ndarray:
         # Collapse each input over time to one scalar per feature → (n_students, 3)
@@ -227,22 +155,3 @@ class SHAPFromDkvmn:
             else:                      # scalar: (B, T) → (B,)
                 agg.append(np.abs(sv).mean(axis=1))
         return np.stack(agg, axis=1)
-
-    def visualize(self, shap_values: list[np.ndarray], n_students: int = 3) -> None:
-        agg = self._aggregate(shap_values)
-        n = min(n_students, agg.shape[0])
-
-        # Silence shap's NumPy global-RNG FutureWarning.
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            for i in range(n):
-                explanation = shap.Explanation(
-                    values=agg[i],
-                    base_values=0.0,
-                    feature_names=_INPUT_KEYS,
-                )
-                print(f"Student {i + 1}")
-                shap.plots.waterfall(explanation)
-
-            # Global summary across the analysed students
-            shap.summary_plot(agg, feature_names=_INPUT_KEYS, plot_type="bar")

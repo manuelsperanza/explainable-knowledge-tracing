@@ -143,5 +143,4 @@ def save_dataset(kt_data: DataFrame, data_path: Path = DATA_PATH) -> None:
     output_path = data_path / "kt_preprocessed.csv"
     kt_data.to_csv(output_path, index=False)
     size_mb = output_path.stat().st_size / (1024 * 1024)
-    print(f"Dataset saved to {output_path}")
     print(f"File size: {size_mb:.1f} MB")
