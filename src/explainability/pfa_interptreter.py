@@ -15,6 +15,26 @@ if TYPE_CHECKING:
     from sklearn.linear_model import LogisticRegression
 
 
+import csv
+from pathlib import Path
+
+def _load_topic_names(csv_path: str | Path) -> dict[int, str]:
+    mapping = {}
+    with open(csv_path, encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            try:
+                tid = int(float(row.get("topic_id") or row["id"]))
+                name = row["name"].strip() or row["german_name"].strip()
+                if name:
+                    mapping[tid] = name
+            except (ValueError, KeyError):
+                pass
+    return mapping
+
+_TOPICS_CSV = Path(__file__).parents[3] / "Lernnavi" / "topics_translated.csv"
+TOPIC_NAMES: dict[int, str] = _load_topic_names(_TOPICS_CSV) if _TOPICS_CSV.exists() else {}
+
+
 class PFAInterpreter:
     """Unified interpreter for PFA and R-PFA models."""
 
@@ -112,11 +132,19 @@ class PFAInterpreter:
                 break
         else:
             self._model_type = "CUSTOM"
+    # Méthode à ajouter dans la classe PFAInterpreter
+    def _skill_label(self, raw_id: str, max_len: int = 32) -> str:
+        """Convert a raw skill ID string (e.g. '952.0') to a readable name."""
+        try:
+            tid = int(float(raw_id))
+        except (ValueError, TypeError):
+            return raw_id
+        name = TOPIC_NAMES.get(tid, raw_id)  # fallback: affiche l'ID brut si inconnu
+        return name[:max_len] if len(name) > max_len else name
 
     def _get_skill_coefficients(
         self,
     ) -> tuple[list[str], np.ndarray]:
-        """Extract skill-specific coefficients."""
         if self._coef_map is None:
             return [], np.array([])
 
@@ -129,9 +157,13 @@ class PFAInterpreter:
         skills = list(skill_items.keys())
         coefficients = np.array(list(skill_items.values()))
 
-        # Sort by coefficient for consistent display
         sort_idx = np.argsort(coefficients)
-        return [skills[i] for i in sort_idx], coefficients[sort_idx]
+        sorted_skills = [skills[i] for i in sort_idx]
+
+        # Map numeric IDs to readable names
+        sorted_skills = [self._skill_label(s) for s in sorted_skills]
+
+        return sorted_skills, coefficients[sort_idx]
 
     def _get_numeric_coefficients(self) -> dict[str, float]:
         """Extract numeric feature coefficients."""

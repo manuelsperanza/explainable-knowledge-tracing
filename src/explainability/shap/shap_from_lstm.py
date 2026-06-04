@@ -2,7 +2,6 @@ import warnings
 from typing import Any, ClassVar
 
 import numpy as np
-import shap
 import tensorflow as tf
 from tensorflow.keras.layers import Concatenate, Dropout, Input, Lambda, Masking, Reshape
 from tensorflow.keras.models import Model
@@ -14,12 +13,31 @@ from src.models.lstm.core import LSTM
 MASK_VALUE = -1.0
 _EMB_NDIM = 3   # embedding SHAP arrays are 3-D: (B, T, emb_dim)
 
-# Human-readable names for each SHAP input slot.
-_INPUT_KEYS = ["correct", "doc_emb", "topic_emb", "difficulty",
-               "response_time", "user_id"]
 
+def _gather_last_valid(args: list[tf.Tensor]) -> tf.Tensor:
+    """Output prediction at each sample's last *valid* timestep.
+
+    Sequences are post-padded (real data at t=0..L-1, padding after), so the
+    absolute last timestep (t=199) is padding and yields a constant value. We
+    derive L from the un-padded 'correct' feature and gather t=L-1, which — for
+    a forward LSTM — is unaffected by the downstream padding.
+    """
+    seq_out, correct = args              # (B, T, 1), (B, T)
+    valid = tf.cast(tf.not_equal(correct, MASK_VALUE), tf.int32)
+    last_idx = tf.maximum(tf.reduce_sum(valid, axis=1) - 1, 0)   # (B,)
+    return tf.gather(seq_out[:, :, 0], last_idx, batch_dims=1)   # (B,)
 
 class SHAPFromLstm(SHAP):
+    # Human-readable names for each SHAP input slot.
+    _INPUT_KEYS: ClassVar[list[str]] = [
+        "correct", "doc_emb", "topic_emb", "difficulty",
+        "response_time", "user_id",
+    ]
+    _CONT: ClassVar[dict[int, str]] = {
+        0: "correct", 3: "difficulty", 4: "response_time", 5: "user_id",
+    }
+    _MODEL_LABEL: ClassVar[str] = "LSTM"
+
     def __init__(self, model: LSTM, *, quick: bool = False) -> None:
         self.X_train, self.y_train = model.get_train_data()
         seq_len    = model.sequence_len
@@ -85,11 +103,14 @@ class SHAPFromLstm(SHAP):
         x = Dropout(dropout_rate)(x)
         x = td_dense_layers[1](x)
 
-        # The Lambda takes only the last timestep, so the mask is intentionally
-        # dropped here — silence keras' "does not support masking" warning.
+        # Gather each sample's last valid timestep (post-padding means the
+        # absolute last step is padding); the mask is intentionally dropped
+        # here — silence keras' "does not support masking" warning.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            out = Lambda(lambda z: z[:, -1, 0], name="last_timestep")(x)
+            out = Lambda(_gather_last_valid, name="last_valid_timestep")(
+                [x, correct_in]
+            )
 
         shap_model: Model[Any, Any] = Model(
             inputs=[correct_in, doc_emb_in, topic_emb_in, diff_in, rt_in, uid_in],
@@ -127,109 +148,37 @@ class SHAPFromLstm(SHAP):
         shap_values[0] *= mask               # zero padded timesteps on 'correct'
         return shap_values
 
-    _CONT: ClassVar[dict[int, str]] = {
-        0: "correct", 3: "difficulty", 4: "response_time", 5: "user_id",
-    }
-
     @staticmethod
-    def _valid_range(sv_correct: np.ndarray) -> tuple[int, int]:
-        col_used = (sv_correct != 0).any(axis=0)
-        idx = np.where(col_used)[0]
-        if len(idx) == 0:
-            return 0, sv_correct.shape[1]
-        return int(idx[0]), int(idx[-1]) + 1
-
-    def summarize(self, shap_values: list[np.ndarray]) -> None:
-        sv_correct = shap_values[0]          # (n_students, seq_len)
-        n_students = sv_correct.shape[0]
-        first_t, last_t = self._valid_range(sv_correct)
-        span = last_t - first_t
-
-        print("=" * 65)
-        print("SHAP EXPLANATION — LSTM Knowledge Tracing")
-        print("=" * 65)
-        print(f"\nStudents analysed : {n_students}")
-        print(f"Active timesteps  : {first_t} – {last_t - 1}  ({span} steps)\n")
-        print("Reading the values:")
-        print("  SHAP > 0 → feature at that step INCREASED P(next correct)")
-        print("  SHAP < 0 → feature at that step DECREASED P(next correct)")
-        print("  SHAP = 0 → no influence (or padded / masked timestep)\n")
-
-        print("─" * 65)
-        print("FEATURE IMPORTANCE  (mean |SHAP| across students & timesteps)")
-        print("─" * 65)
-        imps = {
-            name: float(np.abs(shap_values[idx][:, first_t:last_t]).mean())
-            for idx, name in self._CONT.items()
-        }
-        max_imp = max(imps.values()) or 1.0
-        for name, imp in sorted(imps.items(), key=lambda x: -x[1]):
-            bar = "█" * max(1, round(imp / max_imp * 30))
-            print(f"  {name:<20} {imp:.5f}  {bar}")
-
-        print("\n" + "─" * 65)
-        print("TEMPORAL IMPORTANCE  ('correct' feature, split into thirds)")
-        print("─" * 65)
-        avg_len = float((sv_correct != 0).sum(axis=1).mean())
-        print(f"  Average non-padded length: {avg_len:.0f} steps")
-
-        third = max(1, span // 3)
-        buckets = [
-            ("Early  ", first_t,          first_t + third),
-            ("Middle ", first_t + third,   first_t + 2 * third),
-            ("Recent ", first_t + 2*third, last_t),
+    def _valid_lengths(shap_values: list[np.ndarray]) -> np.ndarray:
+        # Real sequence length per student: post-padding means valid steps are
+        # the leading block. 'correct' (slot 0) is masked to exactly 0 on padded
+        # steps, so the last non-zero index + 1 gives the valid length.
+        sv_correct = shap_values[0]            # (B, T), padded steps == 0
+        lengths = [
+            int(np.nonzero(row)[0].max()) + 1 if row.any() else 1
+            for row in sv_correct
         ]
-        bucket_imps = [
-            (label, float(np.abs(sv_correct[:, a:b]).mean()))
-            for label, a, b in buckets
-        ]
-        max_b = max(v for _, v in bucket_imps) or 1.0
-        for label, val in bucket_imps:
-            bar = "█" * max(1, round(val / max_b * 30))
-            print(f"  {label}  {val:.5f}  {bar}")
-
-        print("\n" + "─" * 65)
-        print("TOP INFLUENCE PER STUDENT  (feature: 'correct')")
-        print("─" * 65)
-        for s in range(n_students):
-            row = sv_correct[s, first_t:last_t]
-            if row.size == 0 or np.abs(row).max() == 0:
-                print(f"  Student {s+1:2d}: no signal (fully padded?)")
-                continue
-            rel_idx = int(np.argmax(np.abs(row)))
-            abs_idx = first_t + rel_idx
-            val     = float(row[rel_idx])
-            arrow   = "↑ pushed HIGHER" if val > 0 else "↓ pushed LOWER "
-            print(f"  Student {s+1:2d}: step {abs_idx:3d}  SHAP={val:+.4f}  {arrow}")
-
-        print("=" * 65 + "\n")
+        return np.asarray(lengths)
 
     @staticmethod
     def _aggregate(shap_values: list[np.ndarray]) -> np.ndarray:
-        # Collapse each input over time to one scalar per feature → (n_students, 6)
+        # Collapse each input over time to one scalar per feature → (n_students, 6).
+        # Averaged over VALID timesteps only (per student) so the ~195 padded
+        # steps don't dilute the magnitudes.
+        lengths = SHAPFromLstm._valid_lengths(shap_values)
         agg = []
         for sv in shap_values:
+            absv = np.abs(sv)
             if sv.ndim == _EMB_NDIM:   # embedding: (B, T, emb_dim) → (B,)
-                agg.append(np.abs(sv).mean(axis=(1, 2)))
+                emb_dim = sv.shape[2]
+                per = np.array([
+                    absv[b, :lengths[b], :].sum() / (lengths[b] * emb_dim)
+                    for b in range(sv.shape[0])
+                ])
             else:                      # scalar: (B, T) → (B,)
-                agg.append(np.abs(sv).mean(axis=1))
+                per = np.array([
+                    absv[b, :lengths[b]].sum() / lengths[b]
+                    for b in range(sv.shape[0])
+                ])
+            agg.append(per)
         return np.stack(agg, axis=1)
-
-    def visualize(self, shap_values: list[np.ndarray], n_students: int = 3) -> None:
-        agg = self._aggregate(shap_values)
-        n = min(n_students, agg.shape[0])
-
-        # Silence shap's NumPy global-RNG FutureWarning.
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            for i in range(n):
-                explanation = shap.Explanation(
-                    values=agg[i],
-                    base_values=0.0,
-                    feature_names=_INPUT_KEYS,
-                )
-                print(f"Student {i + 1}")
-                shap.plots.waterfall(explanation)
-
-            # Global summary across the analysed students
-            shap.summary_plot(agg, feature_names=_INPUT_KEYS, plot_type="bar")
